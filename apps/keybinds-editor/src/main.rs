@@ -380,7 +380,30 @@ impl Editor {
         ui.horizontal(|ui| {
             ui.label(RichText::new(format!("{action} smoothing")).size(16.0).color(INK));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Close").clicked() {
+                // The close cross, drawn: a small outlined box with two
+                // strokes through it, brighter under the pointer.
+                let resp = ui.add_sized(
+                    [26.0, 24.0],
+                    egui::Button::new("")
+                        .fill(Color32::TRANSPARENT)
+                        .stroke(Stroke::new(1.0_f32, EDGE))
+                        .corner_radius(7.0),
+                );
+                let cc = resp.rect.center();
+                let d = 4.5_f32;
+                let col = if resp.hovered() { INK } else { DIM };
+                ui.painter().line_segment(
+                    [cc + Vec2::new(-d, -d), cc + Vec2::new(d, d)],
+                    Stroke::new(1.6_f32, col),
+                );
+                ui.painter().line_segment(
+                    [cc + Vec2::new(d, -d), cc + Vec2::new(-d, d)],
+                    Stroke::new(1.6_f32, col),
+                );
+                if resp.hovered() {
+                    c.set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if resp.clicked() {
                     // Close the window now, and wake the parent so it
                     // stops calling for it: either path alone leaves the
                     // window standing until some other event arrives.
@@ -891,11 +914,7 @@ impl eframe::App for Editor {
                 }
 
                 let keys = conf::bound_keys(&self.text, action);
-                let bound = if keys.is_empty() {
-                    "nothing".to_owned()
-                } else {
-                    keys.join(" ")
-                };
+                let bound = keys.join(" ");
                 let bound_color = if keys.is_empty() { DIM } else { GOLD };
                 if selected {
                     // The box listens: the hint, then the keys it holds.
@@ -905,6 +924,16 @@ impl eframe::App for Editor {
                         "press keys...",
                         FontId::proportional(12.0),
                         PINK,
+                    );
+                } else if keys.is_empty() {
+                    // Unbound: the empty set, drawn - a ring with a
+                    // slash, not the character, which never sits right.
+                    let c = pos2(chip.max.x - 16.5, chip.center().y);
+                    let d = 5.5_f32 * 0.75;
+                    painter.circle_stroke(c, 5.5, Stroke::new(1.5_f32, bound_color));
+                    painter.line_segment(
+                        [c + Vec2::new(-d, d), c + Vec2::new(d, -d)],
+                        Stroke::new(1.5_f32, bound_color),
                     );
                 } else {
                     painter.text(
