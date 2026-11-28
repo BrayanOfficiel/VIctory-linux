@@ -1,0 +1,18 @@
+--- a/crates/victory-gpu/src/draw.rs	2026-11-28 23:31:01.007302045 +0100
++++ b/crates/victory-gpu/src/draw.rs	2026-11-28 23:31:01.030467937 +0100
+@@ -1547,6 +1547,15 @@
+                 compute,
+             );
+             STORES.set(true);
++            // A depth plane this stage reads was drawn from its twin while
++            // its views were made (`HostList::twin_use`): the pass set its
++            // own root signature, which this stage's arguments would be set
++            // against (vkd3d asserts on the root constants). Everything
++            // once more, the pass's state replaced by the title's.
++            if list.take_state_lost() {
++                self.replay(list);
++                return self.bind(list, p, compute);
++            }
+             if made.iter().any(|m| m.1 == u32::MAX) {
+                 once!("a draw whose descriptor table found no free slots is dropped");
+                 return false;
