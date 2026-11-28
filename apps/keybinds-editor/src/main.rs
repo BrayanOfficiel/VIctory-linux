@@ -223,16 +223,13 @@ impl Editor {
             .unwrap_or(0.1)
     }
 
-    /// The key joins the action's list: several keys on one button is the
-    /// file's normal shape, and the box keeps listening for more.
-    fn add_key(&mut self, action: &'static str, key: &str) {
-        let mut keys = conf::bound_keys(&self.text, action);
-        if !keys.iter().any(|k| k.eq_ignore_ascii_case(key)) {
-            keys.push(key.to_owned());
-            let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
-            conf::set_binding(&mut self.text, action, &refs);
-            self.write();
-        }
+    /// The key becomes the action's whole binding: the chip shows one
+    /// key, set the moment it is pressed, replacing whatever was
+    /// there. The file's shape still allows several keys per button,
+    /// but the editor never piles them up unseen.
+    fn set_key(&mut self, action: &'static str, key: &str) {
+        conf::set_binding(&mut self.text, action, &[key]);
+        self.write();
     }
 
     fn unbind(&mut self, action: &'static str, keep_listening: bool) {
@@ -719,11 +716,10 @@ impl eframe::App for Editor {
                 "Delete" => self.unbind(action, true),
                 "Escape" | "Esc" => self.selected = None,
                 _ => {
-                    // One key per listen: the box binds it and falls
-                    // silent at once, so the result stands on the chip
-                    // and no key ever joins the line unseen. Several
-                    // keys on one button stay possible: click again.
-                    self.add_key(action, key);
+                    // One key per listen: the box takes it as its whole
+                    // binding, falls silent, and the chip shows it at
+                    // once. No unseen pile waits on the next click.
+                    self.set_key(action, key);
                     self.selected = None;
                 }
             }
@@ -805,7 +801,7 @@ impl eframe::App for Editor {
                         | egui::PointerButton::Extra2
                 );
                 if on_box || anywhere {
-                    self.add_key(action, mouse_name(button));
+                    self.set_key(action, mouse_name(button));
                     self.selected = None;
                     self.just_bound = now + 0.35;
                     ctx.request_repaint();
