@@ -25,6 +25,8 @@ const GAP: f32 = 8.0;
 const ROW_PAD: f32 = 10.0;
 /// The corner every box and button is drawn with.
 const ROUND: f32 = 11.0;
+/// Seconds of chase the smoothing graph keeps and draws.
+const SMOOTH_SPAN: f64 = 2.0;
 
 /// The repo's `keybinds.conf`: the one beside `keybinds.example.conf`, found
 /// by walking up from wherever the editor was started. Everything keybinds
@@ -98,6 +100,15 @@ struct Editor {
     /// Until this time, a click is the press that bound a mouse button and
     /// must not also toggle or drop the selection.
     just_bound: f64,
+    /// The trigger whose smoothing window stands open ("LT" or "RT").
+    smooth_open: Option<&'static str>,
+    /// The window's own chase, run live so the point climbs with the key.
+    sm_value: f32,
+    sm_held: f64,
+    sm_last: f64,
+    sm_hist: std::collections::VecDeque<(f64, f32)>,
+    /// A bound trigger key held down while the window itself had focus.
+    sm_down: bool,
 }
 
 impl Editor {
@@ -153,6 +164,12 @@ impl Editor {
             selected: None,
             held: Vec::new(),
             just_bound: 0.0,
+            smooth_open: None,
+            sm_value: 0.0,
+            sm_held: 0.0,
+            sm_last: 0.0,
+            sm_hist: std::collections::VecDeque::new(),
+            sm_down: false,
         }
     }
 
@@ -232,6 +249,233 @@ impl Editor {
         }
     }
 
+    /// The smoothing companion window: above the editor until it closes,
+    /// the chase drawn live, the three numbers written to the file the
+    /// moment they move. An immediate viewport, so one egui context and
+    /// one font serve both windows; a backend that cannot host a second
+    /// window keeps the same panel floating inside the first.
+    fn smoothing_window(&mut self, ctx: &egui::Context, action: &'static str) {
+        let closed = ctx.show_viewport_immediate(
+            egui::ViewportId::from_hash_of(("smoothing", action)),
+            egui::ViewportBuilder::default()
+                .with_title(format!("{action} smoothing"))
+                .with_inner_size([440.0, 340.0])
+                .with_min_inner_size([360.0, 300.0])
+                .with_always_on_top(),
+            |c, class| {
+                let quit = c.input(|i| i.viewport().close_requested());
+                if class == egui::ViewportClass::Embedded {
+                    egui::Window::new(format!("{action} smoothing")).show(c, |ui| {
+                        self.smooth_ui(ui, action);
+                    });
+                } else {
+                    egui::CentralPanel::default().show(c, |ui| self.smooth_ui(ui, action));
+                }
+                quit
+            },
+        );
+        if closed {
+            self.smooth_open = None;
+        }
+    }
+
+    /// The window's body: keys watched, the chase stepped with exactly
+    /// the game's math, the graph and the dials drawn around it.
+    fn smooth_ui(&mut self, ui: &mut egui::Ui, action: &'static str) {
+        let c = ui.ctx().clone();
+        let now = c.input(|i| i.time);
+
+        // The trigger is lit when a bound key is held in either window.
+        let bound = conf::bound_keys(&self.text, action);
+        for (name, down) in c.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| {
+                    if let egui::Event::Key { key, pressed, .. } = e {
+                        key_name(*key).map(|n| (n, *pressed))
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<(&'static str, bool)>>()
+        }) {
+            if bound.iter().any(|b| b.eq_ignore_ascii_case(name)) {
+                self.sm_down = down;
+            }
+        }
+        if !c.input(|i| i.focused) {
+            self.sm_down = false;
+        }
+        let lit = self.sm_down
+            || self.held.iter().any(|k| bound.iter().any(|b| b.eq_ignore_ascii_case(k)));
+
+        // The chase, the game's Smoother::step moved across the table.
+        let (rise, fall, hold) = smoothing_ms(&self.text, action);
+        let dt = (now - self.sm_last).clamp(0.0, 0.2) as f32;
+        self.sm_last = now;
+        if lit {
+            self.sm_held += f64::from(dt);
+            self.sm_value = if (hold > 0.0 && self.sm_held * 1000.0 >= f64::from(hold))
+                || rise <= 0.0
+            {
+                1.0
+            } else {
+                let k = 1.0 - (-(dt / (rise / 1000.0))).exp();
+                self.sm_value + (1.0 - self.sm_value) * k
+            };
+        } else {
+            self.sm_held = 0.0;
+            self.sm_value = if fall <= 0.0 {
+                0.0
+            } else {
+                let k = 1.0 - (-(dt / (fall / 1000.0))).exp();
+                let v = self.sm_value - self.sm_value * k;
+                if v < 0.5 / 255.0 { 0.0 } else { v }
+            };
+        }
+        self.sm_hist.push_back((now, self.sm_value));
+        while self.sm_hist.front().is_some_and(|(t, _)| *t < now - SMOOTH_SPAN) {
+            self.sm_hist.pop_front();
+        }
+
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("{action} smoothing")).size(16.0).color(INK));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Close").clicked() {
+                    // Close the window now, and wake the parent so it
+                    // stops calling for it: either path alone leaves the
+                    // window standing until some other event arrives.
+                    self.smooth_open = None;
+                    c.send_viewport_cmd(egui::ViewportCommand::Close);
+                    c.request_repaint_of(egui::ViewportId::ROOT);
+                }
+            });
+        });
+        let keys = if bound.is_empty() {
+            "no key bound".to_owned()
+        } else {
+            bound.join(" / ")
+        };
+        ui.label(RichText::new(format!("keys: {keys}")).size(12.0).color(DIM));
+
+        let (resp, painter) = ui.allocate_painter(
+            Vec2::new(ui.available_width(), ui.available_height().mul_add(-0.42, 8.0).max(120.0)),
+            Sense::hover(),
+        );
+        let g = resp.rect;
+        painter.rect_filled(g, ROUND, Color32::from_rgb(16, 12, 28));
+        painter.rect_stroke(g, ROUND, Stroke::new(1.0_f32, EDGE), StrokeKind::Inside);
+        let x = |t: f64| g.min.x + ((t - (now - SMOOTH_SPAN)) / SMOOTH_SPAN) as f32 * g.width();
+        let y = |v: f64| g.max.y - 8.0 - v as f32 * (g.height() - 16.0);
+        for (level, label) in [(0.0, "0"), (0.5, "50"), (1.0, "100")] {
+            let yy = y(level);
+            painter.line_segment(
+                [pos2(g.min.x + 6.0, yy), pos2(g.max.x - 6.0, yy)],
+                Stroke::new(1.0_f32, EDGE),
+            );
+            painter.text(
+                pos2(g.max.x - 10.0, yy - 2.0),
+                Align2::RIGHT_BOTTOM,
+                format!("{label}%"),
+                FontId::proportional(10.0),
+                DIM,
+            );
+        }
+
+        // The shape the dials describe: one press and one release inside
+        // the window, redrawn the moment a number moves. All f64 here;
+        // the painter takes floats at the edges.
+        let (rise_s, fall_s, hold_s) =
+            (f64::from(rise) / 1000.0, f64::from(fall) / 1000.0, f64::from(hold) / 1000.0);
+        if rise_s > 0.0 || fall_s > 0.0 {
+            let ghost = Color32::from_rgba_unmultiplied(CYAN.r(), CYAN.g(), CYAN.b(), 70);
+            let (t0, t_rel) = (now - SMOOTH_SPAN + 0.06, now - SMOOTH_SPAN * 0.42);
+            let mut up = Vec::with_capacity(65);
+            for i in 0..=64 {
+                let t = t0 + (t_rel - t0) * i as f64 / 64.0;
+                let e = t - t0;
+                let v = if hold_s > 0.0 && e >= hold_s || rise_s <= 0.0 {
+                    1.0
+                } else {
+                    1.0 - (-e / rise_s).exp()
+                };
+                up.push(pos2(x(t), y(v)));
+            }
+            let mut v_rel = 1.0 - (-(t_rel - t0) / rise_s).exp();
+            if hold_s > 0.0 && t_rel - t0 >= hold_s {
+                v_rel = 1.0;
+            }
+            let mut down = Vec::with_capacity(65);
+            for i in 0..=64 {
+                let t = t_rel + (now - t_rel) * i as f64 / 64.0;
+                let v = if fall_s <= 0.0 {
+                    0.0
+                } else {
+                    v_rel * (-((t - t_rel) / fall_s)).exp()
+                };
+                down.push(pos2(x(t), y(v)));
+            }
+            painter.add(Shape::line(up, Stroke::new(1.5_f32, ghost)));
+            painter.add(Shape::line(down, Stroke::new(1.5_f32, ghost)));
+        }
+
+        let pts: Vec<Pos2> = self.sm_hist.iter().map(|(t, v)| pos2(x(*t), y(f64::from(*v)))).collect();
+        if pts.len() > 1 {
+            painter.add(Shape::line(pts, Stroke::new(2.0_f32, CYAN)));
+        }
+        let dot = pos2(x(now), y(f64::from(self.sm_value)));
+        painter.circle(dot, 4.5, PINK, Stroke::new(1.2_f32, INK));
+        painter.text(
+            dot + Vec2::new(-8.0, -8.0),
+            Align2::RIGHT_BOTTOM,
+            format!("{:.0}%", self.sm_value * 100.0),
+            FontId::proportional(12.0),
+            INK,
+        );
+
+        // The dials, in the file's own millisecond spelling.
+        let mut rise = rise;
+        let mut fall = fall;
+        let mut hold = hold;
+        let mut changed = false;
+        ui.add_space(6.0);
+        egui::Grid::new(("smooth", action)).num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+            for (label, v, max) in [
+                ("rise (ms)", &mut rise, 1000.0_f32),
+                ("fall (ms)", &mut fall, 1000.0),
+                ("hold (ms)", &mut hold, 2000.0),
+            ] {
+                ui.label(RichText::new(label).size(12.0).color(DIM));
+                changed |= ui
+                    .add(egui::DragValue::new(v).range(0.0..=max).speed(5))
+                    .changed();
+                ui.end_row();
+            }
+        });
+        ui.horizontal(|ui| {
+            if ui.button("off (raw key)").clicked() {
+                (rise, fall, hold) = (0.0, 0.0, 0.0);
+                changed = true;
+            }
+            if ui.button("on (250 400 600)").clicked() {
+                (rise, fall, hold) = (250.0, 400.0, 600.0);
+                changed = true;
+            }
+        });
+        if changed {
+            conf::set_option(
+                &mut self.text,
+                &format!("{action}smoothing"),
+                &format!("{} {} {}", rise.round(), fall.round(), hold.round()),
+            );
+            self.write();
+            c.request_repaint();
+        }
+        if lit || self.sm_value > 0.0 {
+            c.request_repaint_after(std::time::Duration::from_millis(16));
+        }
+    }
+
     /// The thin custom bar: no title, no hints, no status, just the
     /// window's own controls. Drag it to move, double-click to maximize.
     fn title_bar(&self, ctx: &egui::Context) {
@@ -298,33 +542,44 @@ const BOTTOM_ROW: [&str; 8] = [
 const LEFT_COLUMN: [&str; 5] = ["LeftStickUp", "LeftStickRight", "LS", "LeftStickLeft", "LeftStickDown"];
 const RIGHT_COLUMN: [&str; 5] = ["Y", "B", "X", "A", "RS"];
 
-/// The pointer's arrow, laid over the right stick's dots: the mouse aims
-/// as I/J/K/L do. Two convex plates, as egui fills only those.
-fn draw_cursor(painter: &egui::Painter, at: Pos2, s: f32) {
-    let p = |x: f32, y: f32| at + Vec2::new(x * s, y * s);
-    let head = vec![p(0.0, 0.0), p(0.0, 14.0), p(11.5, 4.2)];
-    let tail = vec![p(3.6, 10.4), p(6.2, 8.9), p(10.2, 17.6), p(7.6, 19.1)];
-    painter.add(Shape::convex_polygon(head, INK, Stroke::new(1.0_f32, BG)));
-    painter.add(Shape::convex_polygon(tail, INK, Stroke::new(1.0_f32, BG)));
+/// The gear that opens a trigger's smoothing window: a ring with six
+/// teeth, drawn the same flat way as every other mark here.
+fn draw_gear(painter: &egui::Painter, at: Pos2, r: f32, color: Color32) {
+    painter.circle(at, r * 0.55, Color32::TRANSPARENT, Stroke::new(1.3_f32, color));
+    for i in 0..6 {
+        let a = std::f32::consts::FRAC_PI_3 * i as f32;
+        let (s, c) = a.sin_cos();
+        painter.line_segment(
+            [
+                at + Vec2::new(c * r * 0.55, s * r * 0.55),
+                at + Vec2::new(c * r, s * r),
+            ],
+            Stroke::new(1.6_f32, color),
+        );
+    }
 }
 
-/// A mouse seen from above: body, split, wheel. The badge that says this
-/// box answers the mouse too.
-fn draw_mouse(painter: &egui::Painter, at: Pos2, s: f32, color: Color32) {
-    let body = Rect::from_center_size(at, Vec2::new(8.0 * s, 11.0 * s));
-    painter.rect_stroke(
-        body.shrink(0.9),
-        3.5 * s,
-        Stroke::new(1.2_f32, color),
-        StrokeKind::Middle,
-    );
-    painter.line_segment(
-        [
-            pos2(at.x, body.min.y + 1.2 * s),
-            pos2(at.x, body.min.y + 4.6 * s),
-        ],
-        Stroke::new(1.1_f32, color),
-    );
+/// The gear's click square, hung inside the chip's left edge.
+fn gear_rect(chip: &Rect) -> Rect {
+    Rect::from_center_size(pos2(chip.min.x + 16.0, chip.center().y), Vec2::new(24.0, 24.0))
+}
+
+/// The trigger's smoothing as milliseconds: the line's three numbers, or
+/// `on` for the shipped defaults, or zeros for the raw key. Mirrors
+/// `parse_smoothing` in `gameinput.rs`, which reads the same line. Every
+/// token of the line is needed, so the read goes through `bound_keys`.
+fn smoothing_ms(text: &str, action: &str) -> (f32, f32, f32) {
+    let all = conf::bound_keys(text, &format!("{action}smoothing"));
+    let words: Vec<&str> = all.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        [] | ["off"] => (0.0, 0.0, 0.0),
+        ["on"] => (250.0, 400.0, 600.0),
+        [r, f, h] => match (r.parse(), f.parse(), h.parse()) {
+            (Ok(r), Ok(f), Ok(h)) => (r, f, h),
+            _ => (0.0, 0.0, 0.0),
+        },
+        _ => (0.0, 0.0, 0.0),
+    }
 }
 
 /// The pointer button's name in `keybinds.conf` spelling; the extras are
@@ -470,9 +725,7 @@ impl eframe::App for Editor {
                 dots.iter().map(|p| p.y).sum::<f32>() / dots.len() as f32,
             );
             let cs = (scale * 1.7).clamp(0.7, 1.8);
-            if aim {
-                draw_cursor(&painter, centre - Vec2::new(5.5, 8.0) * cs, cs);
-            } else {
+            if !aim {
                 let ghost = Color32::from_rgba_unmultiplied(INK.r(), INK.g(), INK.b(), 70);
                 painter.circle(centre, 13.0 * cs, Color32::TRANSPARENT, Stroke::new(1.0_f32, ghost));
             }
@@ -503,7 +756,7 @@ impl eframe::App for Editor {
             for (action, chip, anchor) in &chips {
                 let selected = self.selected == Some(*action);
                 let flashing = lit.contains(action);
-                let is_rs = RIGHT_STICK.contains(action);
+                let gear = matches!(*action, "LT" | "RT");
                 let hovered = !selected
                     && !flashing
                     && response.hover_pos().is_some_and(|p| chip.contains(p));
@@ -527,7 +780,7 @@ impl eframe::App for Editor {
                 painter.rect_filled(*chip, ROUND, fill);
                 painter.rect_stroke(*chip, ROUND, stroke, StrokeKind::Inside);
 
-                let name_x = if is_rs && aim { chip.min.x + 26.0 } else { chip.min.x + 10.0 };
+                let name_x = chip.min.x + if gear { 30.0 } else { 10.0 };
                 painter.text(
                     pos2(name_x, chip.center().y),
                     Align2::LEFT_CENTER,
@@ -535,8 +788,16 @@ impl eframe::App for Editor {
                     FontId::proportional(14.0),
                     INK,
                 );
-                if is_rs && aim {
-                    draw_mouse(&painter, pos2(chip.min.x + 14.0, chip.center().y), 0.85, CYAN);
+                if gear {
+                    let gear_hover = response
+                        .hover_pos()
+                        .is_some_and(|p| gear_rect(chip).contains(p));
+                    draw_gear(
+                        &painter,
+                        pos2(chip.min.x + 16.0, chip.center().y),
+                        6.5,
+                        if gear_hover { INK } else { DIM },
+                    );
                 }
 
                 let keys = conf::bound_keys(&self.text, action);
@@ -668,17 +929,37 @@ impl eframe::App for Editor {
                 && (response.clicked() || response.secondary_clicked())
                 && let Some(pos) = response.interact_pointer_pos()
             {
-                let hit = chips.iter().find(|(_, chip, _)| chip.contains(pos));
-                match hit {
-                    Some((action, _, _)) if response.secondary_clicked() => {
-                        let action = *action;
-                        self.unbind(action, false)
+                let gear = response
+                    .clicked()
+                    .then(|| {
+                        chips
+                            .iter()
+                            .find(|(a, c, _)| matches!(*a, "LT" | "RT") && gear_rect(c).contains(pos))
+                            .map(|(a, _, _)| *a)
+                    })
+                    .flatten();
+                if let Some(action) = gear {
+                    // The cog opens (or closes) the trigger's smoothing.
+                    self.smooth_open = (self.smooth_open != Some(action)).then_some(action);
+                    self.sm_value = 0.0;
+                    self.sm_held = 0.0;
+                    self.sm_last = now;
+                    self.sm_hist.clear();
+                    self.sm_down = false;
+                    ctx.request_repaint();
+                } else {
+                    let hit = chips.iter().find(|(_, chip, _)| chip.contains(pos));
+                    match hit {
+                        Some((action, _, _)) if response.secondary_clicked() => {
+                            let action = *action;
+                            self.unbind(action, false)
+                        }
+                        Some((action, _, _)) => {
+                            let action = *action;
+                            self.selected = (self.selected != Some(action)).then_some(action);
+                        }
+                        None => self.selected = None,
                     }
-                    Some((action, _, _)) => {
-                        let action = *action;
-                        self.selected = (self.selected != Some(action)).then_some(action);
-                    }
-                    None => self.selected = None,
                 }
             }
         });
@@ -693,6 +974,12 @@ impl eframe::App for Editor {
             let v = (v * 100.0).round() / 100.0;
             conf::set_option(&mut self.text, "MouseSensitivity", &format!("{v:.2}"));
             self.write();
+        }
+
+        // The companion window, open until the cog (or its own close)
+        // says otherwise; it runs every frame to keep the chase moving.
+        if let Some(action) = self.smooth_open {
+            self.smoothing_window(ctx, action);
         }
     }
 }
@@ -781,4 +1068,21 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| Ok(Box::new(Editor::new(cc)))),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::smoothing_ms;
+
+    #[test]
+    fn smoothing_line_reads_whole_and_back() {
+        let text = "# c\nLTsmoothing = 250 400 600\nRTsmoothing = on\nUp = W\n";
+        assert_eq!(smoothing_ms(text, "LT"), (250.0, 400.0, 600.0));
+        assert_eq!(smoothing_ms(text, "RT"), (250.0, 400.0, 600.0));
+        // Absent, off and nonsense all mean the raw binary key.
+        assert_eq!(smoothing_ms(text, "Up"), (0.0, 0.0, 0.0));
+        assert_eq!(smoothing_ms("LTsmoothing = off\n", "LT"), (0.0, 0.0, 0.0));
+        assert_eq!(smoothing_ms("LTsmoothing = 1 2\n", "LT"), (0.0, 0.0, 0.0));
+        assert_eq!(smoothing_ms("", "LT"), (0.0, 0.0, 0.0));
+    }
 }
