@@ -439,31 +439,17 @@ impl Editor {
         let t_span = 1.0 + 3.0 * fall_s;
         let x = |t: f64| g.min.x + (t / t_span) as f32 * g.width();
         let y = |v: f64| g.max.y - 8.0 - v as f32 * (g.height() - 16.0);
-        for (level, label) in [(0.0, "0"), (0.5, "50"), (1.0, "100")] {
+        for level in [0.0, 0.5, 1.0] {
             let yy = y(level);
             painter.line_segment(
                 [pos2(g.min.x + 6.0, yy), pos2(g.max.x - 6.0, yy)],
                 Stroke::new(1.0_f32, EDGE),
-            );
-            painter.text(
-                pos2(g.max.x - 10.0, yy - 2.0),
-                Align2::RIGHT_BOTTOM,
-                format!("{label}%"),
-                FontId::proportional(10.0),
-                DIM,
             );
         }
         let release_x = x(1.0);
         painter.line_segment(
             [pos2(release_x, g.min.y + 6.0), pos2(release_x, g.max.y - 6.0)],
             Stroke::new(1.0_f32, EDGE),
-        );
-        painter.text(
-            pos2(release_x + 4.0, g.min.y + 6.0),
-            Align2::LEFT_TOP,
-            "release",
-            FontId::proportional(9.0),
-            DIM,
         );
 
         // The curve the settings describe: the chase's own math run
