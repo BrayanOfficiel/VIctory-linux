@@ -25,8 +25,6 @@ const GAP: f32 = 8.0;
 const ROW_PAD: f32 = 10.0;
 /// The corner every box and button is drawn with.
 const ROUND: f32 = 11.0;
-/// Seconds of chase the smoothing graph keeps and draws.
-const SMOOTH_SPAN: f64 = 2.0;
 
 /// The repo's `keybinds.conf`: the one beside `keybinds.example.conf`, found
 /// by walking up from wherever the editor was started. Everything keybinds
@@ -106,7 +104,9 @@ struct Editor {
     sm_value: f32,
     sm_held: f64,
     sm_last: f64,
-    sm_hist: std::collections::VecDeque<(f64, f32)>,
+    /// Whether the open window has been centered yet: once per opening,
+    /// so the desktop's own move of the window is never fought.
+    sm_centered: bool,
     /// A bound trigger key held down while the window itself had focus.
     sm_down: bool,
 }
@@ -168,7 +168,7 @@ impl Editor {
             sm_value: 0.0,
             sm_held: 0.0,
             sm_last: 0.0,
-            sm_hist: std::collections::VecDeque::new(),
+            sm_centered: false,
             sm_down: false,
         }
     }
@@ -249,18 +249,19 @@ impl Editor {
         }
     }
 
-    /// The smoothing companion window: above the editor until it closes,
-    /// the chase drawn live, the three numbers written to the file the
-    /// moment they move. An immediate viewport, so one egui context and
-    /// one font serve both windows; a backend that cannot host a second
-    /// window keeps the same panel floating inside the first.
+    /// The smoothing companion: a native window, centered once on the
+    /// screen and kept above the editor, moved and closed by the
+    /// desktop's own decorations. The point rides the preview curve at
+    /// the live value, the numbers wear the editor's chips, and every
+    /// move writes the file at once. A backend that cannot host a
+    /// second window floats the same panel inside the first.
     fn smoothing_window(&mut self, ctx: &egui::Context, action: &'static str) {
         let closed = ctx.show_viewport_immediate(
             egui::ViewportId::from_hash_of(("smoothing", action)),
             egui::ViewportBuilder::default()
                 .with_title(format!("{action} smoothing"))
-                .with_inner_size([440.0, 340.0])
-                .with_min_inner_size([360.0, 300.0])
+                .with_inner_size([460.0, 380.0])
+                .with_min_inner_size([380.0, 320.0])
                 .with_always_on_top(),
             |c, class| {
                 let quit = c.input(|i| i.viewport().close_requested());
@@ -270,6 +271,17 @@ impl Editor {
                     });
                 } else {
                     egui::CentralPanel::default().show(c, |ui| self.smooth_ui(ui, action));
+                    if !self.sm_centered {
+                        // Once, and only once the monitor is known:
+                        // centering again would fight the user's own
+                        // moves of the window.
+                        if let Some(cmd) = egui::ViewportCommand::center_on_screen(c) {
+                            self.sm_centered = true;
+                            c.send_viewport_cmd(cmd);
+                        } else {
+                            c.request_repaint_after(std::time::Duration::from_millis(60));
+                        }
+                    }
                 }
                 quit
             },
@@ -279,8 +291,39 @@ impl Editor {
         }
     }
 
+    /// One chip in the editor's own shape: black pill, soft edge, the
+    /// name left in ink, the value right in mono gold, brighter while
+    /// the pointer rests on it.
+    fn paint_chip(
+        painter: &egui::Painter,
+        rect: Rect,
+        hovered: bool,
+        label: &str,
+        value: &str,
+        value_color: Color32,
+    ) {
+        let fill = if hovered { CHIP_HI } else { CHIP };
+        let edge = if hovered { EDGE_HI } else { EDGE };
+        painter.rect_filled(rect, ROUND, fill);
+        painter.rect_stroke(rect, ROUND, Stroke::new(2.0_f32, edge), StrokeKind::Inside);
+        painter.text(
+            pos2(rect.min.x + 10.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(14.0),
+            INK,
+        );
+        painter.text(
+            pos2(rect.max.x - 10.0, rect.center().y),
+            Align2::RIGHT_CENTER,
+            value,
+            FontId::monospace(12.5),
+            value_color,
+        );
+    }
+
     /// The window's body: keys watched, the chase stepped with exactly
-    /// the game's math, the graph and the dials drawn around it.
+    /// the game's math, the preview curve and the chips drawn around it.
     fn smooth_ui(&mut self, ui: &mut egui::Ui, action: &'static str) {
         let c = ui.ctx().clone();
         let now = c.input(|i| i.time);
@@ -333,10 +376,6 @@ impl Editor {
                 if v < 0.5 / 255.0 { 0.0 } else { v }
             };
         }
-        self.sm_hist.push_back((now, self.sm_value));
-        while self.sm_hist.front().is_some_and(|(t, _)| *t < now - SMOOTH_SPAN) {
-            self.sm_hist.pop_front();
-        }
 
         ui.horizontal(|ui| {
             ui.label(RichText::new(format!("{action} smoothing")).size(16.0).color(INK));
@@ -359,13 +398,23 @@ impl Editor {
         ui.label(RichText::new(format!("keys: {keys}")).size(12.0).color(DIM));
 
         let (resp, painter) = ui.allocate_painter(
-            Vec2::new(ui.available_width(), ui.available_height().mul_add(-0.42, 8.0).max(120.0)),
+            Vec2::new(
+                ui.available_width(),
+                (ui.available_height() - 158.0).max(100.0),
+            ),
             Sense::hover(),
         );
         let g = resp.rect;
         painter.rect_filled(g, ROUND, Color32::from_rgb(16, 12, 28));
         painter.rect_stroke(g, ROUND, Stroke::new(1.0_f32, EDGE), StrokeKind::Inside);
-        let x = |t: f64| g.min.x + ((t - (now - SMOOTH_SPAN)) / SMOOTH_SPAN) as f32 * g.width();
+
+        // A demo press spans the graph: key down at the left edge, up
+        // one second in, the decay tail drawn to three time constants.
+        // The axis stretches with the numbers, so a slow fall gets room.
+        let (rise_s, fall_s, hold_s) =
+            (f64::from(rise) / 1000.0, f64::from(fall) / 1000.0, f64::from(hold) / 1000.0);
+        let t_span = 1.0 + 3.0 * fall_s;
+        let x = |t: f64| g.min.x + (t / t_span) as f32 * g.width();
         let y = |v: f64| g.max.y - 8.0 - v as f32 * (g.height() - 16.0);
         for (level, label) in [(0.0, "0"), (0.5, "50"), (1.0, "100")] {
             let yy = y(level);
@@ -381,49 +430,70 @@ impl Editor {
                 DIM,
             );
         }
+        let release_x = x(1.0);
+        painter.line_segment(
+            [pos2(release_x, g.min.y + 6.0), pos2(release_x, g.max.y - 6.0)],
+            Stroke::new(1.0_f32, EDGE),
+        );
+        painter.text(
+            pos2(release_x + 4.0, g.min.y + 6.0),
+            Align2::LEFT_TOP,
+            "release",
+            FontId::proportional(9.0),
+            DIM,
+        );
 
-        // The shape the dials describe: one press and one release inside
-        // the window, redrawn the moment a number moves. All f64 here;
-        // the painter takes floats at the edges.
-        let (rise_s, fall_s, hold_s) =
-            (f64::from(rise) / 1000.0, f64::from(fall) / 1000.0, f64::from(hold) / 1000.0);
-        if rise_s > 0.0 || fall_s > 0.0 {
-            let ghost = Color32::from_rgba_unmultiplied(CYAN.r(), CYAN.g(), CYAN.b(), 70);
-            let (t0, t_rel) = (now - SMOOTH_SPAN + 0.06, now - SMOOTH_SPAN * 0.42);
-            let mut up = Vec::with_capacity(65);
-            for i in 0..=64 {
-                let t = t0 + (t_rel - t0) * i as f64 / 64.0;
-                let e = t - t0;
-                let v = if hold_s > 0.0 && e >= hold_s || rise_s <= 0.0 {
+        // The curve the settings describe: the chase's own math run
+        // over the demo press, redrawn the moment a number moves.
+        let v_at = |t: f64| -> f64 {
+            if t <= 1.0 {
+                if rise_s <= 0.0 || (hold_s > 0.0 && t >= hold_s) {
                     1.0
                 } else {
-                    1.0 - (-e / rise_s).exp()
-                };
-                up.push(pos2(x(t), y(v)));
+                    1.0 - (-t / rise_s).exp()
+                }
+            } else if fall_s <= 0.0 {
+                0.0
+            } else {
+                (-((t - 1.0) / fall_s)).exp()
             }
-            let mut v_rel = 1.0 - (-(t_rel - t0) / rise_s).exp();
-            if hold_s > 0.0 && t_rel - t0 >= hold_s {
-                v_rel = 1.0;
-            }
-            let mut down = Vec::with_capacity(65);
-            for i in 0..=64 {
-                let t = t_rel + (now - t_rel) * i as f64 / 64.0;
-                let v = if fall_s <= 0.0 {
-                    0.0
-                } else {
-                    v_rel * (-((t - t_rel) / fall_s)).exp()
-                };
-                down.push(pos2(x(t), y(v)));
-            }
-            painter.add(Shape::line(up, Stroke::new(1.5_f32, ghost)));
-            painter.add(Shape::line(down, Stroke::new(1.5_f32, ghost)));
+        };
+        let ghost = Color32::from_rgba_unmultiplied(CYAN.r(), CYAN.g(), CYAN.b(), 110);
+        let mut curve = Vec::with_capacity(161);
+        for i in 0..=160 {
+            let t = t_span * i as f64 / 160.0;
+            curve.push(pos2(x(t), y(v_at(t))));
         }
+        painter.add(Shape::line(curve, Stroke::new(1.8_f32, ghost)));
 
-        let pts: Vec<Pos2> = self.sm_hist.iter().map(|(t, v)| pos2(x(*t), y(f64::from(*v)))).collect();
-        if pts.len() > 1 {
-            painter.add(Shape::line(pts, Stroke::new(2.0_f32, CYAN)));
-        }
-        let dot = pos2(x(now), y(f64::from(self.sm_value)));
+        // The point rides that curve at the live value: up the rise
+        // branch while the key is down, down the decay branch after.
+        let v = f64::from(self.sm_value);
+        let t = if lit {
+            if rise_s <= 0.0 {
+                0.0
+            } else if v >= 1.0 {
+                if hold_s > 0.0 {
+                    hold_s.min(1.0)
+                } else {
+                    1.0
+                }
+            } else {
+                let t = -rise_s * (1.0 - v).ln();
+                if hold_s > 0.0 {
+                    t.min(hold_s)
+                } else {
+                    t.min(1.0)
+                }
+            }
+        } else if v <= 0.0 {
+            t_span
+        } else if fall_s <= 0.0 {
+            1.0
+        } else {
+            (1.0 - fall_s * v.ln()).min(t_span)
+        };
+        let dot = pos2(x(t), y(v));
         painter.circle(dot, 4.5, PINK, Stroke::new(1.2_f32, INK));
         painter.text(
             dot + Vec2::new(-8.0, -8.0),
@@ -433,31 +503,51 @@ impl Editor {
             INK,
         );
 
-        // The dials, in the file's own millisecond spelling.
+        // The three numbers, wearing the editor's own chip shape: the
+        // name left, the value right in mono gold, drag sideways to
+        // change, the presets under them in the same pill.
         let mut rise = rise;
         let mut fall = fall;
         let mut hold = hold;
         let mut changed = false;
-        ui.add_space(6.0);
-        egui::Grid::new(("smooth", action)).num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
-            for (label, v, max) in [
-                ("rise (ms)", &mut rise, 1000.0_f32),
-                ("fall (ms)", &mut fall, 1000.0),
-                ("hold (ms)", &mut hold, 2000.0),
-            ] {
-                ui.label(RichText::new(label).size(12.0).color(DIM));
-                changed |= ui
-                    .add(egui::DragValue::new(v).range(0.0..=max).speed(5))
-                    .changed();
-                ui.end_row();
+        ui.add_space(8.0);
+        for (label, v, max) in [
+            ("rise (ms)", &mut rise, 1000.0_f32),
+            ("fall (ms)", &mut fall, 1000.0),
+            ("hold (ms)", &mut hold, 2000.0),
+        ] {
+            let resp = ui.allocate_response(egui::vec2(ui.available_width(), CHIP_H), Sense::drag());
+            Self::paint_chip(
+                ui.painter(),
+                resp.rect,
+                resp.hovered(),
+                label,
+                &format!("{:.0}", v.round()),
+                GOLD,
+            );
+            if resp.dragged() {
+                *v = (*v + resp.drag_delta().x * 2.0).clamp(0.0, max);
+                changed = true;
             }
-        });
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            ui.add_space(5.0);
+        }
         ui.horizontal(|ui| {
-            if ui.button("off (raw key)").clicked() {
+            let preset = |ui: &mut egui::Ui, text: &str| {
+                ui.add(
+                    egui::Button::new(RichText::new(text).size(12.5).color(DIM))
+                        .fill(CHIP)
+                        .stroke(Stroke::new(2.0_f32, EDGE))
+                        .corner_radius(ROUND),
+                )
+            };
+            if preset(ui, "off (raw key)").clicked() {
                 (rise, fall, hold) = (0.0, 0.0, 0.0);
                 changed = true;
             }
-            if ui.button("on (250 400 600)").clicked() {
+            if preset(ui, "on (250 400 600)").clicked() {
                 (rise, fall, hold) = (250.0, 400.0, 600.0);
                 changed = true;
             }
@@ -944,7 +1034,7 @@ impl eframe::App for Editor {
                     self.sm_value = 0.0;
                     self.sm_held = 0.0;
                     self.sm_last = now;
-                    self.sm_hist.clear();
+                    self.sm_centered = false;
                     self.sm_down = false;
                     ctx.request_repaint();
                 } else {
