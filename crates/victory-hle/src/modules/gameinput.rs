@@ -157,6 +157,12 @@ struct Mapping {
     mouse_aim: bool,
     /// Stick deflection per pixel of cursor movement between two polls.
     mouse_sensitivity: f32,
+    /// Trigger smoothing: the exponential chase of a tapped key, so a
+    /// partially pressed trigger reads as a partial pull. `rise` and
+    /// `fall` are time constants and `hold` the time a press must last
+    /// to force full, all in seconds; zeros keep the raw binary key.
+    left_smooth: Smoothing,
+    right_smooth: Smoothing,
 }
 
 impl Default for Mapping {
@@ -178,7 +184,61 @@ impl Default for Mapping {
             right_right: one(b'L'),
             mouse_aim: true,
             mouse_sensitivity: 0.1,
+            left_smooth: Smoothing::default(),
+            right_smooth: Smoothing::default(),
         }
+    }
+}
+
+/// One trigger's smoothing numbers, seconds.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Smoothing {
+    rise: f32,
+    fall: f32,
+    hold: f32,
+}
+
+/// One trigger's running smoothed value, stepped from the poll thread.
+#[derive(Default)]
+struct Smoother {
+    value: f32,
+    held_us: u64,
+    last: u64,
+    primed: bool,
+}
+
+impl Smoother {
+    /// Chases the key: up with `rise` while lit (forced to full past
+    /// `hold`), down with `fall` on release. `now` is microseconds.
+    /// A zero rise or fall means the raw key for that edge, so the all
+    /// zero default reproduces the binary keyboard exactly.
+    fn step(&mut self, lit: bool, now: u64, sm: &Smoothing) -> f32 {
+        let dt = if self.primed { now.saturating_sub(self.last).min(200_000) } else { 0 };
+        self.last = now;
+        self.primed = true;
+        if lit {
+            self.held_us += dt;
+            self.value = if (sm.hold > 0.0 && self.held_us as f32 >= sm.hold * 1.0e6) || sm.rise <= 0.0 {
+                1.0
+            } else {
+                let k = 1.0 - (-(dt as f32 / 1.0e6 / sm.rise)).exp();
+                self.value + (1.0 - self.value) * k
+            };
+        } else {
+            self.held_us = 0;
+            self.value = if sm.fall <= 0.0 {
+                0.0
+            } else {
+                let k = 1.0 - (-(dt as f32 / 1.0e6 / sm.fall)).exp();
+                let v = self.value - self.value * k;
+                if v < 0.5 / 255.0 {
+                    0.0
+                } else {
+                    v
+                }
+            };
+        }
+        self.value
     }
 }
 
@@ -223,6 +283,15 @@ impl Mapping {
                         Err(_) => {
                             warns.push(format!("line {}: not a number", at + 1));
                         }
+                    }
+                    continue;
+                }
+                "ltsmoothing" | "rtsmoothing" => {
+                    let slot =
+                        if action.trim().eq_ignore_ascii_case("ltsmoothing") { &mut map.left_smooth } else { &mut map.right_smooth };
+                    match parse_smoothing(keys.trim()) {
+                        Ok(sm) => *slot = sm,
+                        Err(what) => warns.push(format!("line {}: {what}", at + 1)),
                     }
                     continue;
                 }
@@ -275,6 +344,25 @@ impl Mapping {
             }
         }
         (map, warns)
+    }
+}
+
+/// `Smoothing` from a conf value: `off` or empty for the raw key, `on`
+/// for the shipped defaults, or three millisecond numbers: rise, fall,
+/// hold (hold 0 means never force full).
+fn parse_smoothing(value: &str) -> Result<Smoothing, &'static str> {
+    let words: Vec<&str> = value.split([' ', ',']).filter(|w| !w.is_empty()).collect();
+    let ms = |w: &str| w.parse::<f32>().ok().filter(|v| (0.0..=5000.0).contains(v));
+    match words.as_slice() {
+        [] | ["off"] => Ok(Smoothing::default()),
+        ["on"] => Ok(Smoothing { rise: 0.25, fall: 0.4, hold: 0.6 }),
+        [r, f, h] => match (ms(r), ms(f), ms(h)) {
+            (Some(r), Some(f), Some(h)) => {
+                Ok(Smoothing { rise: r / 1000.0, fall: f / 1000.0, hold: h / 1000.0 })
+            }
+            _ => Err("not three millisecond numbers (or on/off)"),
+        },
+        _ => Err("want off, on, or rise fall hold in ms"),
     }
 }
 
@@ -684,6 +772,9 @@ struct State {
     pending: Vec<Event>,
     /// Device callbacks running now: token and thread.
     running: Vec<(u64, ThreadId)>,
+    /// The keyboard stand-in's smoothed triggers, carried poll to poll.
+    sm_left: Smoother,
+    sm_right: Smoother,
 }
 
 pub struct Hub {
@@ -729,6 +820,8 @@ impl Hub {
                 callbacks: Vec::new(),
                 pending: Vec::new(),
                 running: Vec::new(),
+                sm_left: Smoother::default(),
+                sm_right: Smoother::default(),
             }),
             returned: Condvar::new(),
         }));
@@ -842,7 +935,10 @@ impl State {
             self.update(devices, slot, pad.map(Value::Pad), now, &mut events);
         }
         let fallback = (!any_pad).then(|| {
-            let base = fallback_with(&mapping(), &keys, mouse);
+            let map = mapping();
+            let mut base = fallback_with(&map, &keys, mouse);
+            base.left_trigger = self.sm_left.step(base.left_trigger > 0.5, now, &map.left_smooth);
+            base.right_trigger = self.sm_right.step(base.right_trigger > 0.5, now, &map.right_smooth);
             #[cfg(any(test, feature = "diagnostics"))]
             if !scripted.is_empty() {
                 return Value::Pad(merge_pad(base, fallback(scripted)));
@@ -1723,6 +1819,90 @@ mod tests {
     use crate::HostPolicy;
     use victory_loader::Provenance;
     use victory_pe::ImportSymbol;
+
+    #[test]
+    fn smoothing_defaults_are_the_binary_key() {
+        // No smoothing: rise/fall zero, the chase returns the raw 0/1.
+        let mut s = Smoother::default();
+        let off = Smoothing::default();
+        assert_eq!(s.step(true, 0, &off), 1.0);
+        assert_eq!(s.step(false, 8_000, &off), 0.0);
+        assert_eq!(s.step(true, 16_000, &off), 1.0);
+    }
+
+    #[test]
+    fn a_half_duty_tap_settles_near_the_middle() {
+        let sm = Smoothing { rise: 0.25, fall: 0.25, hold: 5.0 }; // hold never reached
+        let mut s = Smoother::default();
+        // 4 Hz tapping, half duty: 125 ms down, 125 ms up, at 8 ms polls.
+        let mut t = 0u64;
+        for cycle in 0..400 {
+            for _ in 0..16 {
+                s.step(true, t, &sm);
+                t += 8_000;
+            }
+            for _ in 0..16 {
+                s.step(false, t, &sm);
+                t += 8_000;
+            }
+            let _ = cycle;
+        }
+        // Sample the whole settling window and require it to hover around a half.
+        let mut sum = 0.0f32;
+        let mut n = 0;
+        for _ in 0..200 {
+            for _ in 0..16 {
+                sum += s.step(true, t, &sm);
+                n += 1;
+                t += 8_000;
+            }
+            for _ in 0..16 {
+                sum += s.step(false, t, &sm);
+                n += 1;
+                t += 8_000;
+            }
+        }
+        let mean = sum / n as f32;
+        assert!((0.40..=0.62).contains(&mean), "half-duty mean was {mean}");
+    }
+
+    #[test]
+    fn a_long_press_forces_full_and_release_falls() {
+        let sm = Smoothing { rise: 0.4, fall: 0.2, hold: 0.3 };
+        let mut s = Smoother::default();
+        let mut t = 0u64;
+        // Hold well past the force time: it must clamp to exactly 1.
+        for _ in 0..100 {
+            s.step(true, t, &sm);
+            t += 8_000;
+        }
+        assert_eq!(s.step(true, t, &sm), 1.0);
+        t += 8_000;
+        // Release: with a 0.2 s fall it decays to rest inside ~1.3 s.
+        let mut down = t;
+        for _ in 0..160 {
+            s.step(false, down, &sm);
+            down += 8_000;
+        }
+        assert_eq!(s.value, 0.0, "trigger should have fallen to rest");
+    }
+
+    #[test]
+    fn smoothing_conf_lines_parse() {
+        // off / on / three numbers, and the two names.
+        let (m, w) = Mapping::load("RTsmoothing = off\n");
+        assert!(w.is_empty() && m.right_smooth == Smoothing::default());
+        let (m, w) = Mapping::load("LTsmoothing = on\n");
+        assert!(w.is_empty() && m.left_smooth == Smoothing { rise: 0.25, fall: 0.4, hold: 0.6 });
+        let (m, w) = Mapping::load("RTsmoothing = 100 200 300\n");
+        assert!(
+            w.is_empty()
+                && m.right_smooth == Smoothing { rise: 0.1, fall: 0.2, hold: 0.3 }
+        );
+        let (m, w) = Mapping::load("RTsmoothing = nonsense\n");
+        assert_eq!(w.len(), 1, "a bad triple warns");
+        assert_eq!(m.right_smooth, Smoothing::default(), "and keeps the default");
+    }
 
     #[derive(Default)]
     struct FakeHost {
