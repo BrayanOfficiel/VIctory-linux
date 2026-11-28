@@ -1,16 +1,15 @@
 //! The `keybinds.conf` editor: the pad picture with a clickable box per
-//! action, wired to its dot by a line, dressed in a VI night coat. Click a
-//! box to listen: keys add to its line, a click on the box binds that
-//! mouse button, Delete unbinds, Esc ends. A key pressed while no box is
-//! listening lights every action wearing it, so one key serving several
-//! actions is visible at once. The cursor on the right stick's dots is the
-//! mouse aiming like I/J/K/L do. Native Rust (eframe/egui), same on
-//! Windows as here.
+//! action, wired to its dot by a gray line, over a generated VI dusk
+//! backdrop. Click a box to listen: keys add to its line, a click on the
+//! box binds that mouse button, Delete unbinds, Esc ends. A key held down
+//! lights every action wearing it for exactly as long as it stays down,
+//! so several keys down light several boxes at once. The cursor on the
+//! right stick's dots is the mouse aiming like I/J/K/L do. Native Rust
+//! (eframe/egui), same on Windows as here, with its own title bar.
 
 mod conf;
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 use conf::ACTIONS;
 use egui::{
@@ -43,23 +42,24 @@ fn repo_conf() -> PathBuf {
     }
 }
 
-// The VI coat: a violet dusk falling to a pink afterglow over near-black
-// water; the neons are only ever states of the tool, never decoration.
+// The VI coat: the generated dusk behind everything; the neons are only
+// ever states of the tool, never decoration.
 const BG: Color32 = Color32::from_rgb(11, 8, 20);
-const SKY_HI: Color32 = Color32::from_rgb(38, 16, 66);
-const SKY_MID: Color32 = Color32::from_rgb(122, 34, 98);
-const SKY_LO: Color32 = Color32::from_rgb(24, 13, 34);
-const SUN: Color32 = Color32::from_rgb(255, 64, 129);
 const INK: Color32 = Color32::from_rgb(244, 238, 250);
 const DIM: Color32 = Color32::from_rgb(150, 140, 172);
 const PINK: Color32 = Color32::from_rgb(255, 64, 129);
 const CYAN: Color32 = Color32::from_rgb(64, 224, 208);
 const GOLD: Color32 = Color32::from_rgb(255, 200, 92);
-const LINE: Color32 = Color32::from_rgba_premultiplied(126, 210, 224, 150);
-const CHIP: Color32 = Color32::from_rgba_premultiplied(16, 11, 30, 205);
-const CHIP_HI: Color32 = Color32::from_rgba_premultiplied(42, 20, 58, 225);
-const CHIP_LIT: Color32 = Color32::from_rgba_premultiplied(18, 46, 50, 225);
-const EDGE: Color32 = Color32::from_rgb(88, 66, 122);
+/// The lines to the dots: gray, so they read as wiring, not neon.
+const LINE: Color32 = Color32::from_rgb(148, 148, 156);
+/// A lit line and box: the key under a finger, bright but not glowing.
+const LINE_LIT: Color32 = Color32::from_rgb(214, 214, 222);
+/// Boxes: pure black, fully opaque, a thick edge a shade above it.
+const CHIP: Color32 = Color32::BLACK;
+const CHIP_HI: Color32 = Color32::from_rgb(20, 20, 26);
+const CHIP_LIT: Color32 = Color32::from_rgb(30, 30, 38);
+const EDGE: Color32 = Color32::from_rgb(58, 58, 68);
+const EDGE_HI: Color32 = Color32::from_rgb(96, 96, 110);
 
 /// The right stick's directions: the IJKL keys, and where the mouse rides.
 const RIGHT_STICK: [&str; 4] = [
@@ -68,13 +68,6 @@ const RIGHT_STICK: [&str; 4] = [
     "RightStickLeft",
     "RightStickRight",
 ];
-
-/// A blend of two colors, for the sky's bands.
-fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
-    let t = t.clamp(0.0, 1.0);
-    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t) as u8;
-    Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
-}
 
 /// The system's UI sans, from the paths each OS keeps it at. Every
 /// candidate is tried on every OS: a missing file is a silent no, so one
@@ -100,15 +93,15 @@ struct Editor {
     path: PathBuf,
     text: String,
     texture: TextureHandle,
+    /// The dusk behind everything, drawn on the background layer.
+    bg_tex: TextureHandle,
     /// The box listening for input, if any.
     selected: Option<&'static str>,
-    /// Actions lit by a keypress with no box listening, and when it ends.
-    flash: Vec<&'static str>,
-    flash_until: f64,
+    /// The keys held down right now; every action wearing one lights.
+    held: Vec<&'static str>,
     /// Until this time, a click is the press that bound a mouse button and
     /// must not also toggle or drop the selection.
     just_bound: f64,
-    status: String,
 }
 
 impl Editor {
@@ -121,6 +114,14 @@ impl Editor {
         let color =
             egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], decoded.as_raw());
         let texture = cc.egui_ctx.load_texture("controller", color, TextureOptions::default());
+        let dusk = include_bytes!("../assets/background.png");
+        let bg_decoded = image::load_from_memory(dusk)
+            .expect("the shipped backdrop decodes")
+            .to_rgba8();
+        let (bw, bh) = bg_decoded.dimensions();
+        let bg_color =
+            egui::ColorImage::from_rgba_unmultiplied([bw as usize, bh as usize], bg_decoded.as_raw());
+        let bg_tex = cc.egui_ctx.load_texture("background", bg_color, TextureOptions::LINEAR);
 
         if let Some(font) = ui_font() {
             let mut fonts = egui::FontDefinitions::default();
@@ -152,11 +153,10 @@ impl Editor {
             path,
             text,
             texture,
+            bg_tex,
             selected: None,
-            flash: Vec::new(),
-            flash_until: 0.0,
+            held: Vec::new(),
             just_bound: 0.0,
-            status: String::new(),
         }
     }
 
@@ -216,28 +216,69 @@ impl Editor {
     /// file's normal shape, and the box keeps listening for more.
     fn add_key(&mut self, action: &'static str, key: &str) {
         let mut keys = conf::bound_keys(&self.text, action);
-        if keys.iter().any(|k| k.eq_ignore_ascii_case(key)) {
-            self.status = format!("{action} already wears {key}");
-        } else {
+        if !keys.iter().any(|k| k.eq_ignore_ascii_case(key)) {
             keys.push(key.to_owned());
             let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
             conf::set_binding(&mut self.text, action, &refs);
             self.write();
-            self.status = format!("saved {action} = {}", keys.join(" "));
         }
     }
 
     fn unbind(&mut self, action: &'static str, keep_listening: bool) {
         conf::set_binding(&mut self.text, action, &[]);
         self.write();
-        self.status = format!("saved {action} = (unbound)");
         self.selected = keep_listening.then_some(action);
     }
 
     fn write(&mut self) {
         if let Err(e) = conf::save(&self.path, &self.text) {
-            self.status = format!("could not write {}: {e}", self.path.display());
+            eprintln!("could not write {}: {e}", self.path.display());
         }
+    }
+
+    /// The thin custom bar: no title, no hints, no status, just the
+    /// window's own controls. Drag it to move, double-click to maximize.
+    fn title_bar(&self, ctx: &egui::Context) {
+        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        egui::TopBottomPanel::top("bar")
+            .frame(
+                egui::Frame::new()
+                    .fill(Color32::from_rgb(6, 6, 9))
+                    .inner_margin(egui::Margin::symmetric(10, 4)),
+            )
+            .show_separator_line(false)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let drag = ui.allocate_response(
+                        egui::vec2(ui.available_width() - 96.0, 20.0),
+                        Sense::drag(),
+                    );
+                    if drag.drag_started() {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    }
+                    if drag.double_clicked() {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                        let flat = |ui: &mut egui::Ui, label: &str| {
+                            ui.add(
+                                egui::Button::new(RichText::new(label).size(13.0).color(DIM))
+                                    .fill(Color32::TRANSPARENT)
+                                    .corner_radius(6.0),
+                            )
+                        };
+                        if flat(ui, "\u{2715}").clicked() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                        if flat(ui, "\u{25A1}").clicked() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                        }
+                        if flat(ui, "\u{2500}").clicked() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                        }
+                    });
+                });
+            });
     }
 }
 
@@ -305,15 +346,12 @@ fn mouse_name(button: egui::PointerButton) -> &'static str {
 impl eframe::App for Editor {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let now = ctx.input(|i| i.time);
-        if self.flash_until > 0.0 && now > self.flash_until {
-            self.flash.clear();
-            self.flash_until = 0.0;
-        }
 
         // One key and one pointer press this frame; modifiers held
-        // alongside are ignored.
+        // alongside are ignored. Pressed and released keys move in and
+        // out of the held set, which is what lights the boxes.
         let listening = self.selected;
-        let (pressed_key, pressed_button) = ctx.input(|i| {
+        let (pressed_key, pressed_button, key_events) = ctx.input(|i| {
             let key = i.events.iter().find_map(|e| {
                 if let egui::Event::Key {
                     key,
@@ -342,121 +380,75 @@ impl eframe::App for Editor {
                     }
                 })
             });
-            (key, button.flatten())
+            let events: Vec<(&'static str, bool)> = i
+                .events
+                .iter()
+                .filter_map(|e| {
+                    if let egui::Event::Key { key, pressed, .. } = e {
+                        key_name(*key).map(|name| (name, *pressed))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            (key, button.flatten(), events)
         });
+        for (name, down) in key_events {
+            if down {
+                if !self.held.contains(&name) {
+                    self.held.push(name);
+                }
+            } else {
+                self.held.retain(|k| *k != name);
+            }
+        }
+        // Focus lost drops every held key: a release the window never
+        // saw must not leave a box lit forever.
+        if !ctx.input(|i| i.focused) && !self.held.is_empty() {
+            self.held.clear();
+        }
 
         // The keyboard: while a box listens it adds to its line, Delete
-        // empties the line, Esc ends; with no box, every action wearing
-        // the key lights up.
-        if let Some(action) = listening {
-            if let Some(key) = pressed_key {
-                match key {
-                    "Delete" => self.unbind(action, true),
-                    "Escape" | "Esc" => {
-                        self.selected = None;
-                        self.status = format!("done with {action}");
-                    }
-                    _ => self.add_key(action, key),
-                }
-                ctx.request_repaint();
+        // empties the line, Esc ends.
+        if let Some(action) = listening
+            && let Some(key) = pressed_key
+        {
+            match key {
+                "Delete" => self.unbind(action, true),
+                "Escape" | "Esc" => self.selected = None,
+                _ => self.add_key(action, key),
             }
-        } else if let Some(key) = pressed_key {
-            self.flash = conf::actions_for_key(&self.text, key);
-            if !self.flash.is_empty() {
-                self.flash_until = now + 1.2;
-            }
-            self.status = if self.flash.is_empty() {
-                format!("{key} binds nothing")
-            } else {
-                format!("{key} lights: {}", self.flash.join(", "))
-            };
             ctx.request_repaint();
         }
-        if self.flash_until > now {
-            ctx.request_repaint_after(Duration::from_millis(120));
+
+        // The lit set: every action wearing a held key, for exactly as
+        // long as the key stays down; several keys light several boxes.
+        let mut lit: Vec<&'static str> = Vec::new();
+        for key in &self.held {
+            for action in conf::actions_for_key(&self.text, key) {
+                if !lit.contains(&action) {
+                    lit.push(action);
+                }
+            }
+        }
+        if !self.held.is_empty() {
+            ctx.request_repaint();
         }
 
         let aim = self.aim_on();
         let mut sens = self.sensitivity();
         let mut aim_clicked = false;
         let mut sens_wanted = None;
-        let status = self.status.clone();
-        let path = self.path.display().to_string();
 
-        egui::TopBottomPanel::top("bar").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("VIctory keybinds").size(19.0).color(PINK));
-                ui.label(RichText::new(path).size(11.5).color(DIM));
-                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    if !status.is_empty() {
-                        ui.label(RichText::new(status).size(13.0).color(CYAN));
-                    }
-                });
-            });
-            ui.horizontal(|ui| {
-                let toggle = ui.add_sized(
-                    [112.0, 22.0],
-                    egui::Button::new(
-                        RichText::new(if aim { "mouse aim: on" } else { "mouse aim: off" })
-                            .size(12.5)
-                            .color(if aim { CYAN } else { DIM }),
-                    )
-                    .fill(CHIP_HI)
-                    .corner_radius(ROUND - 4.0)
-                    .stroke(Stroke::new(1.0_f32, if aim { CYAN } else { EDGE })),
-                );
-                aim_clicked = toggle.clicked();
-                ui.label(RichText::new("drag speed").size(11.5).color(DIM));
-                let dv = ui.add_sized(
-                    [70.0, 22.0],
-                    egui::DragValue::new(&mut sens)
-                        .speed(0.01)
-                        .range(0.01..=2.0),
-                );
-                if dv.dragged() {
-                    sens_wanted = Some(sens);
-                }
-                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    let hint = if listening.is_some() {
-                        "keys add to the box · click it with a mouse button to bind that · Delete unbinds · Esc ends"
-                    } else {
-                        "click a box, then press keys or mouse buttons · a bare keypress lights what wears it · right-click unbinds"
-                    };
-                    ui.label(
-                        RichText::new(hint)
-                            .size(11.5)
-                            .color(if listening.is_some() { PINK } else { DIM }),
-                    );
-                });
-            });
-        });
+        self.title_bar(ctx);
 
         egui::CentralPanel::default().show(ctx, |ui| {
             let panel = ui.max_rect();
             let (response, painter) = ui.allocate_painter(panel.size(), Sense::click());
 
-            // The dusk: bands from violet sky to the horizon's ember.
-            let bands = 36;
-            let edge = 0.55;
-            for b in 0..bands {
-                let t = b as f32 / (bands - 1) as f32;
-                let c = if t < edge {
-                    mix(SKY_HI, SKY_MID, t / edge)
-                } else {
-                    mix(SKY_MID, SKY_LO, (t - edge) / (1.0 - edge))
-                };
-                let y0 = panel.min.y + t * panel.height();
-                painter.rect_filled(
-                    Rect::from_min_max(pos2(panel.min.x, y0 - 1.0), pos2(panel.max.x, y0 + panel.height() / bands as f32 + 2.0)),
-                    0.0,
-                    c,
-                );
-            }
-            let sun = pos2(panel.center().x, panel.min.y + panel.height() * 0.40);
-            for (i, r) in [320.0, 240.0, 170.0, 110.0].into_iter().enumerate() {
-                let a = [10u8, 12, 15, 18][i];
-                painter.circle_filled(sun, r, Color32::from_rgba_unmultiplied(SUN.r(), SUN.g(), SUN.b(), a));
-            }
+            // The dusk: the generated backdrop, stretched over the panel.
+            let dusk_uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            painter.image(self.bg_tex.id(), panel, dusk_uv, Color32::WHITE);
 
             // The pad, scaled to fit between the columns and the rows.
             let avail_w = panel.width() - 2.0 * (CHIP_W + 24.0);
@@ -514,28 +506,25 @@ impl eframe::App for Editor {
 
             for (action, chip, anchor) in &chips {
                 let selected = self.selected == Some(*action);
-                let flashing = self.flash.contains(action);
+                let flashing = lit.contains(action);
                 let is_rs = RIGHT_STICK.contains(action);
+                let hovered = !selected
+                    && !flashing
+                    && response.hover_pos().is_some_and(|p| chip.contains(p));
 
-                if selected {
-                    painter.rect_stroke(
-                        chip.expand(2.5),
-                        ROUND + 3.0,
-                        Stroke::new(5.0_f32, SUN.gamma_multiply(0.35)),
-                        StrokeKind::Middle,
-                    );
-                }
                 let stroke = if selected {
-                    Stroke::new(2.2_f32, PINK)
+                    Stroke::new(2.0_f32, PINK)
                 } else if flashing {
-                    Stroke::new(2.2_f32, CYAN)
+                    Stroke::new(2.0_f32, CYAN)
+                } else if hovered {
+                    Stroke::new(2.0_f32, EDGE_HI)
                 } else {
-                    Stroke::new(1.0_f32, EDGE)
+                    Stroke::new(2.0_f32, EDGE)
                 };
-                let fill = if selected {
-                    CHIP_HI
-                } else if flashing {
+                let fill = if flashing {
                     CHIP_LIT
+                } else if selected || hovered {
+                    CHIP_HI
                 } else {
                     CHIP
                 };
@@ -583,10 +572,10 @@ impl eframe::App for Editor {
                 // The line: out of the edge facing the pad, then to the dot.
                 let (inner, elbow) = if chip.max.y <= image.min.y {
                     let i = pos2(chip.center().x, chip.max.y);
-                    (i, pos2(i.x, i.y + 24.0))
+                    (i, pos2(i.x, i.y + 96.0))
                 } else if chip.min.y >= image.max.y {
                     let i = pos2(chip.center().x, chip.min.y);
-                    (i, pos2(i.x, i.y - 24.0))
+                    (i, pos2(i.x, i.y - 96.0))
                 } else {
                     let left_side = chip.center().x < panel.center().x;
                     let i = if left_side {
@@ -594,10 +583,10 @@ impl eframe::App for Editor {
                     } else {
                         pos2(chip.min.x, chip.center().y)
                     };
-                    (i, pos2(i.x + if left_side { 24.0 } else { -24.0 }, i.y))
+                    (i, pos2(i.x + if left_side { 96.0 } else { -96.0 }, i.y))
                 };
                 let color = if flashing {
-                    CYAN
+                    LINE_LIT
                 } else if selected {
                     PINK
                 } else {
@@ -610,6 +599,35 @@ impl eframe::App for Editor {
                     if flashing || selected { 6.0 } else { 4.0 },
                     color,
                 );
+            }
+
+            // The mouse settings, under the RS box: aim on/off and the
+            // drag speed, in the same black chips as the rest.
+            if let Some((_, rs, _)) = chips.iter().find(|(a, _, _)| *a == "RS") {
+                let y = rs.max.y + 16.0;
+                let toggle = ui.put(
+                    Rect::from_min_max(pos2(rs.min.x, y), pos2(rs.max.x, y + 28.0)),
+                    egui::Button::new(
+                        RichText::new(if aim { "mouse aim: on" } else { "mouse aim: off" })
+                            .size(12.5)
+                            .color(if aim { CYAN } else { DIM }),
+                    )
+                    .fill(CHIP)
+                    .corner_radius(ROUND)
+                    .stroke(Stroke::new(2.0_f32, if aim { CYAN } else { EDGE })),
+                );
+                aim_clicked = toggle.clicked();
+                ui.put(
+                    Rect::from_min_max(pos2(rs.min.x, y + 34.0), pos2(rs.min.x + 72.0, y + 56.0)),
+                    egui::Label::new(RichText::new("drag speed").size(11.5).color(DIM)),
+                );
+                let dv = ui.put(
+                    Rect::from_min_max(pos2(rs.min.x + 76.0, y + 34.0), pos2(rs.max.x, y + 56.0)),
+                    egui::DragValue::new(&mut sens).speed(0.01).range(0.01..=2.0),
+                );
+                if dv.dragged() {
+                    sens_wanted = Some(sens);
+                }
             }
 
             // Clicks land on whichever box holds the pointer, unless the
@@ -640,17 +658,15 @@ impl eframe::App for Editor {
             }
         });
 
-        // The file is the state; the bar controls read and write it.
+        // The file is the state; the controls read and write it.
         if aim_clicked {
             let next = if aim { "off" } else { "on" };
             conf::set_option(&mut self.text, "Mouse", next);
-            self.status = format!("mouse aim {next}");
             self.write();
         }
         if let Some(v) = sens_wanted {
             let v = (v * 100.0).round() / 100.0;
             conf::set_option(&mut self.text, "MouseSensitivity", &format!("{v:.2}"));
-            self.status = format!("drag speed = {v:.2}");
             self.write();
         }
     }
@@ -731,7 +747,8 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1560.0, 920.0])
-            .with_min_inner_size([1100.0, 700.0]),
+            .with_min_inner_size([1100.0, 700.0])
+            .with_decorations(false),
         ..Default::default()
     };
     eframe::run_native(
