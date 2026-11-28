@@ -159,9 +159,11 @@ struct Mapping {
     mouse_sensitivity: f32,
     /// Trigger smoothing: the exponential chase of a tapped key, so a
     /// partially pressed trigger reads as a partial pull. `rise` and
-    /// `fall` are time constants in seconds, and `snap` the value that
-    /// completes to full once the chase reaches it, as a fraction; zero
-    /// never forces. Zeros for rise and fall keep the raw binary key.
+    /// `fall` are time constants in seconds, and `snap` a margin
+    /// clamped off both ends as a fraction: the chase completes to
+    /// full past 1-snap, the decay floors to zero at snap; zero
+    /// clamps neither end beyond the raw byte. Zeros for rise and
+    /// fall keep the raw binary key.
     left_smooth: Smoothing,
     right_smooth: Smoothing,
 }
@@ -197,7 +199,7 @@ struct Smoothing {
     /// Chase seconds.
     rise: f32,
     fall: f32,
-    /// Value fraction that completes to full; 0 never forces.
+    /// Value fraction clamped off both ends; 0 clamps neither.
     snap: f32,
 }
 
@@ -210,10 +212,11 @@ struct Smoother {
 }
 
 impl Smoother {
-    /// Chases the key: up with `rise` while lit, completing to full at
-    /// `snap`, down with `fall` on release. `now` is microseconds.
-    /// A zero rise or fall means the raw key for that edge, so the all
-    /// zero default reproduces the binary keyboard exactly.
+    /// Chases the key: up with `rise` while lit, completing to full
+    /// past the top clamp, down with `fall` on release, floored to
+    /// zero at the bottom clamp. `now` is microseconds. A zero rise
+    /// or fall means the raw key for that edge, so the all zero
+    /// default reproduces the binary keyboard exactly.
     fn step(&mut self, lit: bool, now: u64, sm: &Smoothing) -> f32 {
         let dt = if self.primed { now.saturating_sub(self.last).min(200_000) } else { 0 };
         self.last = now;
@@ -224,7 +227,7 @@ impl Smoother {
             } else {
                 let k = 1.0 - (-(dt as f32 / 1.0e6 / sm.rise)).exp();
                 let v = self.value + (1.0 - self.value) * k;
-                if sm.snap > 0.0 && v >= sm.snap {
+                if sm.snap > 0.0 && v >= 1.0 - sm.snap {
                     1.0
                 } else {
                     v
@@ -236,7 +239,7 @@ impl Smoother {
             } else {
                 let k = 1.0 - (-(dt as f32 / 1.0e6 / sm.fall)).exp();
                 let v = self.value - self.value * k;
-                if v < 0.5 / 255.0 {
+                if v <= sm.snap.max(0.5 / 255.0) {
                     0.0
                 } else {
                     v
@@ -354,15 +357,16 @@ impl Mapping {
 
 /// `Smoothing` from a conf value: `off` or empty for the raw key, `on`
 /// for the shipped defaults, or three numbers: rise and fall in
-/// milliseconds, and snap as the percent of full the ramp completes
-/// from (0 never forces full).
+/// milliseconds, and snap as the percent clamped off both ends - the
+/// top snap percent floors to full, the bottom snap percent floors
+/// to zero (0 clamps neither).
 fn parse_smoothing(value: &str) -> Result<Smoothing, &'static str> {
     let words: Vec<&str> = value.split([' ', ',']).filter(|w| !w.is_empty()).collect();
     let ms = |w: &str| w.parse::<f32>().ok().filter(|v| (0.0..=5000.0).contains(v));
     let pct = |w: &str| w.parse::<f32>().ok().filter(|v| (0.0..=100.0).contains(v));
     match words.as_slice() {
         [] | ["off"] => Ok(Smoothing::default()),
-        ["on"] => Ok(Smoothing { rise: 0.25, fall: 0.4, snap: 0.95 }),
+        ["on"] => Ok(Smoothing { rise: 0.25, fall: 0.4, snap: 0.05 }),
         [r, f, s] => match (ms(r), ms(f), pct(s)) {
             (Some(r), Some(f), Some(s)) => {
                 Ok(Smoothing { rise: r / 1000.0, fall: f / 1000.0, snap: s / 100.0 })
@@ -1839,7 +1843,7 @@ mod tests {
 
     #[test]
     fn a_half_duty_tap_settles_near_the_middle() {
-        let sm = Smoothing { rise: 0.25, fall: 0.25, snap: 0.95 }; // the taps peak below it
+        let sm = Smoothing { rise: 0.25, fall: 0.25, snap: 0.05 }; // the taps stay inside the margins
         let mut s = Smoother::default();
         // 4 Hz tapping, half duty: 125 ms down, 125 ms up, at 8 ms polls.
         let mut t = 0u64;
@@ -1878,7 +1882,7 @@ mod tests {
         let sm = Smoothing { rise: 0.4, fall: 0.2, snap: 0.5 };
         let mut s = Smoother::default();
         let mut t = 0u64;
-        // Chase past the snap value: it must complete to exactly 1.
+        // Chase past the top clamp: it must complete to exactly 1.
         for _ in 0..100 {
             s.step(true, t, &sm);
             t += 8_000;
@@ -1900,7 +1904,7 @@ mod tests {
         let (m, w) = Mapping::load("RTsmoothing = off\n");
         assert!(w.is_empty() && m.right_smooth == Smoothing::default());
         let (m, w) = Mapping::load("LTsmoothing = on\n");
-        assert!(w.is_empty() && m.left_smooth == Smoothing { rise: 0.25, fall: 0.4, snap: 0.95 });
+        assert!(w.is_empty() && m.left_smooth == Smoothing { rise: 0.25, fall: 0.4, snap: 0.05 });
         let (m, w) = Mapping::load("RTsmoothing = 100 200 80\n");
         assert!(
             w.is_empty()

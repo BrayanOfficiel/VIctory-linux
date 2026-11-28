@@ -360,7 +360,7 @@ impl Editor {
             } else {
                 let k = 1.0 - (-(dt / (rise / 1000.0))).exp();
                 let v = self.sm_value + (1.0 - self.sm_value) * k;
-                if snap > 0.0 && v >= snap / 100.0 { 1.0 } else { v }
+                if snap > 0.0 && v >= 1.0 - snap / 100.0 { 1.0 } else { v }
             };
         } else {
             self.sm_value = if fall <= 0.0 {
@@ -368,57 +368,16 @@ impl Editor {
             } else {
                 let k = 1.0 - (-(dt / (fall / 1000.0))).exp();
                 let v = self.sm_value - self.sm_value * k;
-                if v < 0.5 / 255.0 { 0.0 } else { v }
+                if v <= snap / 100.0 || v < 0.5 / 255.0 { 0.0 } else { v }
             };
         }
 
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("{action} smoothing")).size(16.0).color(INK));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // The close cross, drawn: a small outlined box with two
-                // strokes through it, brighter under the pointer.
-                let resp = ui.add_sized(
-                    [26.0, 24.0],
-                    egui::Button::new("")
-                        .fill(Color32::TRANSPARENT)
-                        .stroke(Stroke::new(1.0_f32, EDGE))
-                        .corner_radius(7.0),
-                );
-                let cc = resp.rect.center();
-                let d = 4.5_f32;
-                let col = if resp.hovered() { INK } else { DIM };
-                ui.painter().line_segment(
-                    [cc + Vec2::new(-d, -d), cc + Vec2::new(d, d)],
-                    Stroke::new(1.6_f32, col),
-                );
-                ui.painter().line_segment(
-                    [cc + Vec2::new(d, -d), cc + Vec2::new(-d, d)],
-                    Stroke::new(1.6_f32, col),
-                );
-                if resp.hovered() {
-                    c.set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-                if resp.clicked() {
-                    // Close the window now, and wake the parent so it
-                    // stops calling for it: either path alone leaves the
-                    // window standing until some other event arrives.
-                    self.smooth_open = None;
-                    c.send_viewport_cmd(egui::ViewportCommand::Close);
-                    c.request_repaint_of(egui::ViewportId::ROOT);
-                }
-            });
-        });
-        let keys = if bound.is_empty() {
-            "no key bound".to_owned()
-        } else {
-            bound.join(" / ")
-        };
-        ui.label(RichText::new(format!("keys: {keys}")).size(12.0).color(DIM));
+        ui.label(RichText::new(format!("{action} smoothing")).size(16.0).color(INK));
 
         let (resp, painter) = ui.allocate_painter(
             Vec2::new(
                 ui.available_width(),
-                (ui.available_height() - 158.0).max(100.0),
+                (ui.available_height() - 134.0).max(100.0),
             ),
             Sense::hover(),
         );
@@ -432,10 +391,11 @@ impl Editor {
         let rise_s = f64::from(rise) / 1000.0;
         let fall_s = f64::from(fall) / 1000.0;
         let snap_f = f64::from(snap) / 100.0;
-        // Where the demo's own ramp first touches the snap value: the
-        // step up to full. Never for 0, never for 100.
+        // Where the demo's own ramp reaches the top clamp: the step up
+        // to full. The bottom clamp cuts the decay tail short at its
+        // own crossing, so the curve lands on zero instead of asymptote.
         let snap_t = if snap_f > 0.0 && snap_f < 1.0 && rise_s > 0.0 {
-            (-rise_s * (1.0 - snap_f).ln()).min(1.0)
+            (-rise_s * snap_f.ln()).min(1.0)
         } else {
             1.0
         };
@@ -463,12 +423,13 @@ impl Editor {
                     1.0
                 } else {
                     let v = 1.0 - (-t / rise_s).exp();
-                    if snap_f > 0.0 && v >= snap_f { 1.0 } else { v }
+                    if snap_f > 0.0 && v >= 1.0 - snap_f { 1.0 } else { v }
                 }
             } else if fall_s <= 0.0 {
                 0.0
             } else {
-                (-((t - 1.0) / fall_s)).exp()
+                let v = (-((t - 1.0) / fall_s)).exp();
+                if snap_f > 0.0 && v <= snap_f { 0.0 } else { v }
             }
         };
         let ghost = Color32::from_rgba_unmultiplied(CYAN.r(), CYAN.g(), CYAN.b(), 110);
@@ -499,13 +460,18 @@ impl Editor {
         };
         let dot = pos2(x(t), y(v));
         painter.circle(dot, 4.5, PINK, Stroke::new(1.2_f32, INK));
-        painter.text(
-            dot + Vec2::new(-8.0, -8.0),
-            Align2::RIGHT_BOTTOM,
-            format!("{:.0}%", self.sm_value * 100.0),
-            FontId::proportional(12.0),
-            INK,
+        // The live percent, always whole inside the frame: it rides up
+        // and left of the point, sliding back where the point runs to
+        // an edge.
+        let label = format!("{:.0}%", self.sm_value * 100.0);
+        let galley = painter.layout_no_wrap(label, FontId::proportional(12.0), INK);
+        let size = galley.size();
+        let want = dot + Vec2::new(-8.0, -8.0);
+        let anchor = pos2(
+            want.x.clamp(g.min.x + size.x + 4.0, g.max.x - 4.0),
+            want.y.clamp(g.min.y + size.y + 4.0, g.max.y - 4.0),
         );
+        painter.galley(anchor - size, galley, Color32::TRANSPARENT);
 
         // The three numbers, wearing the editor's own chip shape: the
         // name left, the value right in mono gold, dragged sideways to
@@ -640,9 +606,9 @@ fn gear_rect(chip: &Rect) -> Rect {
     Rect::from_center_size(pos2(chip.min.x + 16.0, chip.center().y), Vec2::new(24.0, 24.0))
 }
 
-/// The trigger's smoothing: rise and fall in milliseconds, snap as a
-/// percentage of the ramp that completes to full (0 never forces). The
-/// line's three numbers, `on` for the shipped defaults, or zeros for
+/// The trigger's smoothing: rise and fall in milliseconds, snap as the
+/// percent clamped off both ends (0 clamps neither). The line's three
+/// numbers, `on` for the shipped defaults, or zeros for
 /// the raw key. Mirrors `parse_smoothing` in `gameinput.rs`, which
 /// reads the same line. Every token of the line is needed, so the read
 /// goes through `bound_keys`.
@@ -652,7 +618,7 @@ fn smoothing_ms(text: &str, action: &str) -> (f32, f32, f32) {
     let num = |w: &str| w.parse::<f32>().ok();
     match words.as_slice() {
         [] | ["off"] => (0.0, 0.0, 0.0),
-        ["on"] => (250.0, 400.0, 95.0),
+        ["on"] => (250.0, 400.0, 5.0),
         [r, f, s] => match (num(r), num(f), num(s)) {
             (Some(r), Some(f), Some(s))
                 if (0.0..=5000.0).contains(&r)
@@ -1168,7 +1134,7 @@ mod tests {
     fn smoothing_line_reads_whole_and_back() {
         let text = "# c\nLTsmoothing = 250 400 95\nRTsmoothing = on\nUp = W\n";
         assert_eq!(smoothing_ms(text, "LT"), (250.0, 400.0, 95.0));
-        assert_eq!(smoothing_ms(text, "RT"), (250.0, 400.0, 95.0));
+        assert_eq!(smoothing_ms(text, "RT"), (250.0, 400.0, 5.0));
         // An old hold spelling (over 100) reads as the raw key, both sides.
         assert_eq!(smoothing_ms("LTsmoothing = 250 400 600\n", "LT"), (0.0, 0.0, 0.0));
         // Absent, off and nonsense all mean the raw binary key.
