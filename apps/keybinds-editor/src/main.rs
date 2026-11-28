@@ -718,7 +718,14 @@ impl eframe::App for Editor {
             match key {
                 "Delete" => self.unbind(action, true),
                 "Escape" | "Esc" => self.selected = None,
-                _ => self.add_key(action, key),
+                _ => {
+                    // One key per listen: the box binds it and falls
+                    // silent at once, so the result stands on the chip
+                    // and no key ever joins the line unseen. Several
+                    // keys on one button stay possible: click again.
+                    self.add_key(action, key);
+                    self.selected = None;
+                }
             }
             ctx.request_repaint();
         }
@@ -799,6 +806,7 @@ impl eframe::App for Editor {
                 );
                 if on_box || anywhere {
                     self.add_key(action, mouse_name(button));
+                    self.selected = None;
                     self.just_bound = now + 0.35;
                     ctx.request_repaint();
                 }
