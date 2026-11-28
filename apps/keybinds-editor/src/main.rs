@@ -601,32 +601,66 @@ impl eframe::App for Editor {
                 );
             }
 
-            // The mouse settings, under the RS box: aim on/off and the
-            // drag speed, in the same black chips as the rest.
+            // The mouse settings, under the RS box: painted with the same
+            // brush as every chip - same height, same black coat, name
+            // left, value right. Click toggles aim, drag sets the speed.
             if let Some((_, rs, _)) = chips.iter().find(|(a, _, _)| *a == "RS") {
-                let y = rs.max.y + 16.0;
-                let toggle = ui.put(
-                    Rect::from_min_max(pos2(rs.min.x, y), pos2(rs.max.x, y + 28.0)),
-                    egui::Button::new(
-                        RichText::new(if aim { "mouse aim: on" } else { "mouse aim: off" })
-                            .size(12.5)
-                            .color(if aim { CYAN } else { DIM }),
-                    )
-                    .fill(CHIP)
-                    .corner_radius(ROUND)
-                    .stroke(Stroke::new(2.0_f32, if aim { CYAN } else { EDGE })),
+                let aim_rect = Rect::from_min_max(
+                    pos2(rs.min.x, rs.max.y + 12.0),
+                    pos2(rs.max.x, rs.max.y + 12.0 + CHIP_H),
                 );
-                aim_clicked = toggle.clicked();
-                ui.put(
-                    Rect::from_min_max(pos2(rs.min.x, y + 34.0), pos2(rs.min.x + 72.0, y + 56.0)),
-                    egui::Label::new(RichText::new("drag speed").size(11.5).color(DIM)),
+                let sens_rect = Rect::from_min_max(
+                    pos2(rs.min.x, aim_rect.max.y + 8.0),
+                    pos2(rs.max.x, aim_rect.max.y + 8.0 + CHIP_H),
                 );
-                let dv = ui.put(
-                    Rect::from_min_max(pos2(rs.min.x + 76.0, y + 34.0), pos2(rs.max.x, y + 56.0)),
-                    egui::DragValue::new(&mut sens).speed(0.01).range(0.01..=2.0),
-                );
-                if dv.dragged() {
+                let aim_resp = ui.allocate_rect(aim_rect, Sense::click());
+                let sens_resp = ui.allocate_rect(sens_rect, Sense::drag());
+                let speed_text = format!("{sens:.2}");
+                for (rect, resp, name, value, vcolor) in [
+                    (
+                        aim_rect,
+                        &aim_resp,
+                        "Mouse",
+                        if aim { "on" } else { "off" },
+                        if aim { GOLD } else { DIM },
+                    ),
+                    (
+                        sens_rect,
+                        &sens_resp,
+                        "MouseSpeed",
+                        speed_text.as_str(),
+                        GOLD,
+                    ),
+                ] {
+                    let hovered = resp.hovered();
+                    let stroke = if hovered { EDGE_HI } else { EDGE };
+                    let fill = if hovered { CHIP_HI } else { CHIP };
+                    painter.rect_filled(rect, ROUND, fill);
+                    painter.rect_stroke(rect, ROUND, Stroke::new(2.0_f32, stroke), StrokeKind::Inside);
+                    painter.text(
+                        pos2(rect.min.x + 10.0, rect.center().y),
+                        Align2::LEFT_CENTER,
+                        name,
+                        FontId::proportional(14.0),
+                        INK,
+                    );
+                    painter.text(
+                        pos2(rect.max.x - 10.0, rect.center().y),
+                        Align2::RIGHT_CENTER,
+                        value,
+                        FontId::monospace(12.5),
+                        vcolor,
+                    );
+                }
+                if aim_resp.clicked() {
+                    aim_clicked = true;
+                }
+                if sens_resp.dragged() {
+                    sens = (sens + sens_resp.drag_delta().x * 0.005).clamp(0.01, 2.0);
                     sens_wanted = Some(sens);
+                }
+                if aim_resp.hovered() || sens_resp.hovered() {
+                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
             }
 
