@@ -159,8 +159,9 @@ struct Mapping {
     mouse_sensitivity: f32,
     /// Trigger smoothing: the exponential chase of a tapped key, so a
     /// partially pressed trigger reads as a partial pull. `rise` and
-    /// `fall` are time constants and `hold` the time a press must last
-    /// to force full, all in seconds; zeros keep the raw binary key.
+    /// `fall` are time constants in seconds, and `snap` the value that
+    /// completes to full once the chase reaches it, as a fraction; zero
+    /// never forces. Zeros for rise and fall keep the raw binary key.
     left_smooth: Smoothing,
     right_smooth: Smoothing,
 }
@@ -190,26 +191,27 @@ impl Default for Mapping {
     }
 }
 
-/// One trigger's smoothing numbers, seconds.
+/// One trigger's smoothing numbers.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Smoothing {
+    /// Chase seconds.
     rise: f32,
     fall: f32,
-    hold: f32,
+    /// Value fraction that completes to full; 0 never forces.
+    snap: f32,
 }
 
 /// One trigger's running smoothed value, stepped from the poll thread.
 #[derive(Default)]
 struct Smoother {
     value: f32,
-    held_us: u64,
     last: u64,
     primed: bool,
 }
 
 impl Smoother {
-    /// Chases the key: up with `rise` while lit (forced to full past
-    /// `hold`), down with `fall` on release. `now` is microseconds.
+    /// Chases the key: up with `rise` while lit, completing to full at
+    /// `snap`, down with `fall` on release. `now` is microseconds.
     /// A zero rise or fall means the raw key for that edge, so the all
     /// zero default reproduces the binary keyboard exactly.
     fn step(&mut self, lit: bool, now: u64, sm: &Smoothing) -> f32 {
@@ -217,15 +219,18 @@ impl Smoother {
         self.last = now;
         self.primed = true;
         if lit {
-            self.held_us += dt;
-            self.value = if (sm.hold > 0.0 && self.held_us as f32 >= sm.hold * 1.0e6) || sm.rise <= 0.0 {
+            self.value = if sm.rise <= 0.0 {
                 1.0
             } else {
                 let k = 1.0 - (-(dt as f32 / 1.0e6 / sm.rise)).exp();
-                self.value + (1.0 - self.value) * k
+                let v = self.value + (1.0 - self.value) * k;
+                if sm.snap > 0.0 && v >= sm.snap {
+                    1.0
+                } else {
+                    v
+                }
             };
         } else {
-            self.held_us = 0;
             self.value = if sm.fall <= 0.0 {
                 0.0
             } else {
@@ -348,21 +353,23 @@ impl Mapping {
 }
 
 /// `Smoothing` from a conf value: `off` or empty for the raw key, `on`
-/// for the shipped defaults, or three millisecond numbers: rise, fall,
-/// hold (hold 0 means never force full).
+/// for the shipped defaults, or three numbers: rise and fall in
+/// milliseconds, and snap as the percent of full the ramp completes
+/// from (0 never forces full).
 fn parse_smoothing(value: &str) -> Result<Smoothing, &'static str> {
     let words: Vec<&str> = value.split([' ', ',']).filter(|w| !w.is_empty()).collect();
     let ms = |w: &str| w.parse::<f32>().ok().filter(|v| (0.0..=5000.0).contains(v));
+    let pct = |w: &str| w.parse::<f32>().ok().filter(|v| (0.0..=100.0).contains(v));
     match words.as_slice() {
         [] | ["off"] => Ok(Smoothing::default()),
-        ["on"] => Ok(Smoothing { rise: 0.25, fall: 0.4, hold: 0.6 }),
-        [r, f, h] => match (ms(r), ms(f), ms(h)) {
-            (Some(r), Some(f), Some(h)) => {
-                Ok(Smoothing { rise: r / 1000.0, fall: f / 1000.0, hold: h / 1000.0 })
+        ["on"] => Ok(Smoothing { rise: 0.25, fall: 0.4, snap: 0.95 }),
+        [r, f, s] => match (ms(r), ms(f), pct(s)) {
+            (Some(r), Some(f), Some(s)) => {
+                Ok(Smoothing { rise: r / 1000.0, fall: f / 1000.0, snap: s / 100.0 })
             }
-            _ => Err("not three millisecond numbers (or on/off)"),
+            _ => Err("want rise fall in ms and snap in percent (or on/off)"),
         },
-        _ => Err("want off, on, or rise fall hold in ms"),
+        _ => Err("want off, on, or rise fall snap"),
     }
 }
 
@@ -1832,7 +1839,7 @@ mod tests {
 
     #[test]
     fn a_half_duty_tap_settles_near_the_middle() {
-        let sm = Smoothing { rise: 0.25, fall: 0.25, hold: 5.0 }; // hold never reached
+        let sm = Smoothing { rise: 0.25, fall: 0.25, snap: 0.95 }; // the taps peak below it
         let mut s = Smoother::default();
         // 4 Hz tapping, half duty: 125 ms down, 125 ms up, at 8 ms polls.
         let mut t = 0u64;
@@ -1867,11 +1874,11 @@ mod tests {
     }
 
     #[test]
-    fn a_long_press_forces_full_and_release_falls() {
-        let sm = Smoothing { rise: 0.4, fall: 0.2, hold: 0.3 };
+    fn a_long_press_snaps_full_and_release_falls() {
+        let sm = Smoothing { rise: 0.4, fall: 0.2, snap: 0.5 };
         let mut s = Smoother::default();
         let mut t = 0u64;
-        // Hold well past the force time: it must clamp to exactly 1.
+        // Chase past the snap value: it must complete to exactly 1.
         for _ in 0..100 {
             s.step(true, t, &sm);
             t += 8_000;
@@ -1893,11 +1900,11 @@ mod tests {
         let (m, w) = Mapping::load("RTsmoothing = off\n");
         assert!(w.is_empty() && m.right_smooth == Smoothing::default());
         let (m, w) = Mapping::load("LTsmoothing = on\n");
-        assert!(w.is_empty() && m.left_smooth == Smoothing { rise: 0.25, fall: 0.4, hold: 0.6 });
-        let (m, w) = Mapping::load("RTsmoothing = 100 200 300\n");
+        assert!(w.is_empty() && m.left_smooth == Smoothing { rise: 0.25, fall: 0.4, snap: 0.95 });
+        let (m, w) = Mapping::load("RTsmoothing = 100 200 80\n");
         assert!(
             w.is_empty()
-                && m.right_smooth == Smoothing { rise: 0.1, fall: 0.2, hold: 0.3 }
+                && m.right_smooth == Smoothing { rise: 0.1, fall: 0.2, snap: 0.8 }
         );
         let (m, w) = Mapping::load("RTsmoothing = nonsense\n");
         assert_eq!(w.len(), 1, "a bad triple warns");

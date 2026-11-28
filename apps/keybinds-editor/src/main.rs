@@ -102,7 +102,6 @@ struct Editor {
     smooth_open: Option<&'static str>,
     /// The window's own chase, run live so the point climbs with the key.
     sm_value: f32,
-    sm_held: f64,
     sm_last: f64,
     /// Whether the open window has been centered yet: once per opening,
     /// so the desktop's own move of the window is never fought.
@@ -166,7 +165,6 @@ impl Editor {
             just_bound: 0.0,
             smooth_open: None,
             sm_value: 0.0,
-            sm_held: 0.0,
             sm_last: 0.0,
             sm_centered: false,
             sm_down: false,
@@ -353,21 +351,18 @@ impl Editor {
             || self.held.iter().any(|k| bound.iter().any(|b| b.eq_ignore_ascii_case(k)));
 
         // The chase, the game's Smoother::step moved across the table.
-        let (rise, fall, hold) = smoothing_ms(&self.text, action);
+        let (rise, fall, snap) = smoothing_ms(&self.text, action);
         let dt = (now - self.sm_last).clamp(0.0, 0.2) as f32;
         self.sm_last = now;
         if lit {
-            self.sm_held += f64::from(dt);
-            self.sm_value = if (hold > 0.0 && self.sm_held * 1000.0 >= f64::from(hold))
-                || rise <= 0.0
-            {
+            self.sm_value = if rise <= 0.0 {
                 1.0
             } else {
                 let k = 1.0 - (-(dt / (rise / 1000.0))).exp();
-                self.sm_value + (1.0 - self.sm_value) * k
+                let v = self.sm_value + (1.0 - self.sm_value) * k;
+                if snap > 0.0 && v >= snap / 100.0 { 1.0 } else { v }
             };
         } else {
-            self.sm_held = 0.0;
             self.sm_value = if fall <= 0.0 {
                 0.0
             } else {
@@ -434,8 +429,16 @@ impl Editor {
         // A demo press spans the graph: key down at the left edge, up
         // one second in, the decay tail drawn to three time constants.
         // The axis stretches with the numbers, so a slow fall gets room.
-        let (rise_s, fall_s, hold_s) =
-            (f64::from(rise) / 1000.0, f64::from(fall) / 1000.0, f64::from(hold) / 1000.0);
+        let rise_s = f64::from(rise) / 1000.0;
+        let fall_s = f64::from(fall) / 1000.0;
+        let snap_f = f64::from(snap) / 100.0;
+        // Where the demo's own ramp first touches the snap value: the
+        // step up to full. Never for 0, never for 100.
+        let snap_t = if snap_f > 0.0 && snap_f < 1.0 && rise_s > 0.0 {
+            (-rise_s * (1.0 - snap_f).ln()).min(1.0)
+        } else {
+            1.0
+        };
         let t_span = 1.0 + 3.0 * fall_s;
         let x = |t: f64| g.min.x + (t / t_span) as f32 * g.width();
         let y = |v: f64| g.max.y - 8.0 - v as f32 * (g.height() - 16.0);
@@ -456,10 +459,11 @@ impl Editor {
         // over the demo press, redrawn the moment a number moves.
         let v_at = |t: f64| -> f64 {
             if t <= 1.0 {
-                if rise_s <= 0.0 || (hold_s > 0.0 && t >= hold_s) {
+                if rise_s <= 0.0 {
                     1.0
                 } else {
-                    1.0 - (-t / rise_s).exp()
+                    let v = 1.0 - (-t / rise_s).exp();
+                    if snap_f > 0.0 && v >= snap_f { 1.0 } else { v }
                 }
             } else if fall_s <= 0.0 {
                 0.0
@@ -482,18 +486,9 @@ impl Editor {
             if rise_s <= 0.0 {
                 0.0
             } else if v >= 1.0 {
-                if hold_s > 0.0 {
-                    hold_s.min(1.0)
-                } else {
-                    1.0
-                }
+                snap_t
             } else {
-                let t = -rise_s * (1.0 - v).ln();
-                if hold_s > 0.0 {
-                    t.min(hold_s)
-                } else {
-                    t.min(1.0)
-                }
+                (-rise_s * (1.0 - v).ln()).min(snap_t)
             }
         } else if v <= 0.0 {
             t_span
@@ -517,13 +512,13 @@ impl Editor {
         // change.
         let mut rise = rise;
         let mut fall = fall;
-        let mut hold = hold;
+        let mut snap = snap;
         let mut changed = false;
         ui.add_space(8.0);
-        for (label, v, max) in [
-            ("rise (ms)", &mut rise, 1000.0_f32),
-            ("fall (ms)", &mut fall, 1000.0),
-            ("hold (ms)", &mut hold, 2000.0),
+        for (label, v, max, per_px) in [
+            ("rise (ms)", &mut rise, 1000.0_f32, 2.0_f32),
+            ("fall (ms)", &mut fall, 1000.0, 2.0),
+            ("snap (%)", &mut snap, 100.0, 0.5),
         ] {
             let resp = ui.allocate_response(egui::vec2(ui.available_width(), CHIP_H), Sense::drag());
             Self::paint_chip(
@@ -535,7 +530,7 @@ impl Editor {
                 GOLD,
             );
             if resp.dragged() {
-                *v = (*v + resp.drag_delta().x * 2.0).clamp(0.0, max);
+                *v = (*v + resp.drag_delta().x * per_px).clamp(0.0, max);
                 changed = true;
             }
             if resp.hovered() {
@@ -547,7 +542,7 @@ impl Editor {
             conf::set_option(
                 &mut self.text,
                 &format!("{action}smoothing"),
-                &format!("{} {} {}", rise.round(), fall.round(), hold.round()),
+                &format!("{} {} {}", rise.round(), fall.round(), snap.round()),
             );
             self.write();
             c.request_repaint();
@@ -645,18 +640,27 @@ fn gear_rect(chip: &Rect) -> Rect {
     Rect::from_center_size(pos2(chip.min.x + 16.0, chip.center().y), Vec2::new(24.0, 24.0))
 }
 
-/// The trigger's smoothing as milliseconds: the line's three numbers, or
-/// `on` for the shipped defaults, or zeros for the raw key. Mirrors
-/// `parse_smoothing` in `gameinput.rs`, which reads the same line. Every
-/// token of the line is needed, so the read goes through `bound_keys`.
+/// The trigger's smoothing: rise and fall in milliseconds, snap as a
+/// percentage of the ramp that completes to full (0 never forces). The
+/// line's three numbers, `on` for the shipped defaults, or zeros for
+/// the raw key. Mirrors `parse_smoothing` in `gameinput.rs`, which
+/// reads the same line. Every token of the line is needed, so the read
+/// goes through `bound_keys`.
 fn smoothing_ms(text: &str, action: &str) -> (f32, f32, f32) {
     let all = conf::bound_keys(text, &format!("{action}smoothing"));
     let words: Vec<&str> = all.iter().map(String::as_str).collect();
+    let num = |w: &str| w.parse::<f32>().ok();
     match words.as_slice() {
         [] | ["off"] => (0.0, 0.0, 0.0),
-        ["on"] => (250.0, 400.0, 600.0),
-        [r, f, h] => match (r.parse(), f.parse(), h.parse()) {
-            (Ok(r), Ok(f), Ok(h)) => (r, f, h),
+        ["on"] => (250.0, 400.0, 95.0),
+        [r, f, s] => match (num(r), num(f), num(s)) {
+            (Some(r), Some(f), Some(s))
+                if (0.0..=5000.0).contains(&r)
+                    && (0.0..=5000.0).contains(&f)
+                    && (0.0..=100.0).contains(&s) =>
+            {
+                (r, f, s)
+            }
             _ => (0.0, 0.0, 0.0),
         },
         _ => (0.0, 0.0, 0.0),
@@ -1029,7 +1033,6 @@ impl eframe::App for Editor {
                     // The cog opens (or closes) the trigger's smoothing.
                     self.smooth_open = (self.smooth_open != Some(action)).then_some(action);
                     self.sm_value = 0.0;
-                    self.sm_held = 0.0;
                     self.sm_last = now;
                     self.sm_centered = false;
                     self.sm_down = false;
@@ -1163,9 +1166,11 @@ mod tests {
 
     #[test]
     fn smoothing_line_reads_whole_and_back() {
-        let text = "# c\nLTsmoothing = 250 400 600\nRTsmoothing = on\nUp = W\n";
-        assert_eq!(smoothing_ms(text, "LT"), (250.0, 400.0, 600.0));
-        assert_eq!(smoothing_ms(text, "RT"), (250.0, 400.0, 600.0));
+        let text = "# c\nLTsmoothing = 250 400 95\nRTsmoothing = on\nUp = W\n";
+        assert_eq!(smoothing_ms(text, "LT"), (250.0, 400.0, 95.0));
+        assert_eq!(smoothing_ms(text, "RT"), (250.0, 400.0, 95.0));
+        // An old hold spelling (over 100) reads as the raw key, both sides.
+        assert_eq!(smoothing_ms("LTsmoothing = 250 400 600\n", "LT"), (0.0, 0.0, 0.0));
         // Absent, off and nonsense all mean the raw binary key.
         assert_eq!(smoothing_ms(text, "Up"), (0.0, 0.0, 0.0));
         assert_eq!(smoothing_ms("LTsmoothing = off\n", "LT"), (0.0, 0.0, 0.0));
