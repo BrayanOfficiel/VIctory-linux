@@ -50,10 +50,6 @@ const DIM: Color32 = Color32::from_rgb(150, 140, 172);
 const PINK: Color32 = Color32::from_rgb(255, 64, 129);
 const CYAN: Color32 = Color32::from_rgb(64, 224, 208);
 const GOLD: Color32 = Color32::from_rgb(255, 200, 92);
-/// The lines to the dots: gray, so they read as wiring, not neon.
-const LINE: Color32 = Color32::from_rgb(148, 148, 156);
-/// A lit line and box: the key under a finger, bright but not glowing.
-const LINE_LIT: Color32 = Color32::from_rgb(214, 214, 222);
 /// Boxes: pure black, fully opaque, a thick edge a shade above it.
 const CHIP: Color32 = Color32::BLACK;
 const CHIP_HI: Color32 = Color32::from_rgb(20, 20, 26);
@@ -585,13 +581,9 @@ impl eframe::App for Editor {
                     };
                     (i, pos2(i.x + if left_side { 96.0 } else { -96.0 }, i.y))
                 };
-                let color = if flashing {
-                    LINE_LIT
-                } else if selected {
-                    PINK
-                } else {
-                    LINE
-                };
+                // The wire wears the box's own edge color: same state,
+                // same look, so line and outline never disagree.
+                let color = stroke.color;
                 painter.line_segment([inner, elbow], Stroke::new(1.5_f32, color));
                 painter.line_segment([elbow, *anchor], Stroke::new(1.5_f32, color));
                 painter.circle_filled(
@@ -601,32 +593,65 @@ impl eframe::App for Editor {
                 );
             }
 
-            // The mouse settings, under the RS box: aim on/off and the
-            // drag speed, in the same black chips as the rest.
+            // The mouse settings, under the RS box: painted with the very
+            // same brush as every other chip, an invisible control laid
+            // over each for the click and the drag.
             if let Some((_, rs, _)) = chips.iter().find(|(a, _, _)| *a == "RS") {
-                let y = rs.max.y + 16.0;
-                let toggle = ui.put(
-                    Rect::from_min_max(pos2(rs.min.x, y), pos2(rs.max.x, y + 28.0)),
-                    egui::Button::new(
-                        RichText::new(if aim { "mouse aim: on" } else { "mouse aim: off" })
-                            .size(12.5)
-                            .color(if aim { CYAN } else { DIM }),
-                    )
-                    .fill(CHIP)
-                    .corner_radius(ROUND)
-                    .stroke(Stroke::new(2.0_f32, if aim { CYAN } else { EDGE })),
+                let h = rs.height();
+                let aim_rect = Rect::from_min_max(
+                    pos2(rs.min.x, rs.max.y + 16.0),
+                    pos2(rs.max.x, rs.max.y + 16.0 + h),
                 );
-                aim_clicked = toggle.clicked();
-                ui.put(
-                    Rect::from_min_max(pos2(rs.min.x, y + 34.0), pos2(rs.min.x + 72.0, y + 56.0)),
-                    egui::Label::new(RichText::new("drag speed").size(11.5).color(DIM)),
+                let sens_rect = Rect::from_min_max(
+                    pos2(rs.min.x, aim_rect.max.y + 8.0),
+                    pos2(rs.max.x, aim_rect.max.y + 8.0 + h),
                 );
-                let dv = ui.put(
-                    Rect::from_min_max(pos2(rs.min.x + 76.0, y + 34.0), pos2(rs.max.x, y + 56.0)),
-                    egui::DragValue::new(&mut sens).speed(0.01).range(0.01..=2.0),
-                );
-                if dv.dragged() {
+                let aim_resp = ui.interact(aim_rect, ui.id().with("aim-chip"), Sense::click());
+                let sens_resp = ui.interact(sens_rect, ui.id().with("sens-chip"), Sense::drag());
+                aim_clicked = aim_resp.clicked();
+                if sens_resp.dragged() {
+                    sens = (sens + sens_resp.drag_delta().x * 0.005).clamp(0.01, 2.0);
                     sens_wanted = Some(sens);
+                }
+                let speed_text = format!("{sens:.2}");
+                for (rect, resp, label, value, value_color) in [
+                    (
+                        aim_rect,
+                        &aim_resp,
+                        "Mouse aim",
+                        if aim { "on" } else { "off" },
+                        if aim { GOLD } else { DIM },
+                    ),
+                    (
+                        sens_rect,
+                        &sens_resp,
+                        "Drag speed",
+                        speed_text.as_str(),
+                        GOLD,
+                    ),
+                ] {
+                    let hovered = resp.hovered();
+                    let fill = if hovered { CHIP_HI } else { CHIP };
+                    let edge = if hovered { EDGE_HI } else { EDGE };
+                    painter.rect_filled(rect, ROUND, fill);
+                    painter.rect_stroke(rect, ROUND, Stroke::new(2.0_f32, edge), StrokeKind::Inside);
+                    painter.text(
+                        pos2(rect.min.x + 10.0, rect.center().y),
+                        Align2::LEFT_CENTER,
+                        label,
+                        FontId::proportional(14.0),
+                        INK,
+                    );
+                    painter.text(
+                        pos2(rect.max.x - 10.0, rect.center().y),
+                        Align2::RIGHT_CENTER,
+                        value,
+                        FontId::monospace(12.5),
+                        value_color,
+                    );
+                }
+                if aim_resp.hovered() {
+                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
             }
 
