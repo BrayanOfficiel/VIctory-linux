@@ -513,8 +513,8 @@ impl Editor {
         );
 
         // The three numbers, wearing the editor's own chip shape: the
-        // name left, the value right in mono gold, drag sideways to
-        // change, the presets under them in the same pill.
+        // name left, the value right in mono gold, dragged sideways to
+        // change.
         let mut rise = rise;
         let mut fall = fall;
         let mut hold = hold;
@@ -543,24 +543,6 @@ impl Editor {
             }
             ui.add_space(5.0);
         }
-        ui.horizontal(|ui| {
-            let preset = |ui: &mut egui::Ui, text: &str| {
-                ui.add(
-                    egui::Button::new(RichText::new(text).size(12.5).color(DIM))
-                        .fill(CHIP)
-                        .stroke(Stroke::new(2.0_f32, EDGE))
-                        .corner_radius(ROUND),
-                )
-            };
-            if preset(ui, "off (raw key)").clicked() {
-                (rise, fall, hold) = (0.0, 0.0, 0.0);
-                changed = true;
-            }
-            if preset(ui, "on (250 400 600)").clicked() {
-                (rise, fall, hold) = (250.0, 400.0, 600.0);
-                changed = true;
-            }
-        });
         if changed {
             conf::set_option(
                 &mut self.text,
