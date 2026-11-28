@@ -84,10 +84,14 @@ const FALLBACK_BUTTONS: [(u8, u32); 14] = [
     (b'H', RIGHT_STICK),
 ];
 
-/// A keyboard key by name, as `keybinds.conf` and `VICTORY_KEYS` spell it:
-/// a letter or digit, or `Enter`, `Esc`, `Tab`, `Backspace`, `Space`, an
-/// arrow, `Shift`, `Ctrl`, `Alt`, `Home`, `End`, `PageUp`, `PageDown`,
-/// `Insert`, `Delete`, `Menu`, or `F1` to `F12`.
+/// A keyboard key or mouse button by name, as `keybinds.conf` and
+/// `VICTORY_KEYS` spell it: a letter or digit, or `Enter`, `Esc`, `Tab`,
+/// `Backspace`, `Space`, an arrow, `Shift`, `Ctrl`, `Alt`, `Home`, `End`,
+/// `PageUp`, `PageDown`, `Insert`, `Delete`, `Menu`, `F1` to `F12`, or a
+/// mouse button (`MouseLeft` `MouseRight` `MouseMiddle` `MouseButton4`
+/// `MouseButton5`). Mouse buttons take Windows virtual-key codes 0x01-0x06,
+/// below the keyboard range the scan reads, so they live only in the
+/// mapping.
 fn key_vk(name: &str) -> Option<u8> {
     let lower = name.to_ascii_lowercase();
     if lower.len() == 1 && lower.as_bytes()[0].is_ascii_alphanumeric() {
@@ -119,47 +123,61 @@ fn key_vk(name: &str) -> Option<u8> {
         "insert" => 0x2D,
         "delete" | "del" => 0x2E,
         "menu" => 0x5D,
+        "mouseleft" | "mbutton1" | "mb1" => 0x01,
+        "mouseright" | "mbutton2" | "mb2" => 0x02,
+        "mousemiddle" | "mbutton3" | "mb3" => 0x04,
+        "mousebutton4" | "mouseback" | "mb4" => 0x05,
+        "mousebutton5" | "mouseforward" | "mb5" => 0x06,
         _ => return None,
     };
     Some(vk)
 }
 
-/// The stand-in pad's keyboard mapping: which key presses which button,
-/// and which key drives each analog action. A zero virtual key means the
-/// action is unbound. Several keys may share a button; analog actions take
-/// one key each.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The stand-in pad's keyboard and mouse mapping: which key presses which
+/// button, and which keys drive each analog action. A zero virtual key
+/// means the action is unbound. Mouse buttons are virtual keys 0x01-0x06,
+/// below the keyboard range; a held one lights every button bound to it,
+/// just like a key. Several keys may share a button and one input may
+/// serve several buttons; analog actions take one or more keys each.
+#[derive(Clone, Debug, PartialEq)]
 struct Mapping {
     /// (virtual key, button bit); a button may appear once per bound key.
     buttons: Vec<(u8, u32)>,
-    left_trigger: u8,
-    right_trigger: u8,
-    left_up: u8,
-    left_down: u8,
-    left_left: u8,
-    left_right: u8,
-    right_up: u8,
-    right_down: u8,
-    right_left: u8,
-    right_right: u8,
+    left_trigger: Vec<u8>,
+    right_trigger: Vec<u8>,
+    left_up: Vec<u8>,
+    left_down: Vec<u8>,
+    left_left: Vec<u8>,
+    left_right: Vec<u8>,
+    right_up: Vec<u8>,
+    right_down: Vec<u8>,
+    right_left: Vec<u8>,
+    right_right: Vec<u8>,
+    /// Mouse motion rides on top of the right stick (aim).
+    mouse_aim: bool,
+    /// Stick deflection per pixel of cursor movement between two polls.
+    mouse_sensitivity: f32,
 }
 
 impl Default for Mapping {
     /// The README table: `FALLBACK_BUTTONS` for the buttons, W/A/S/D and
-    /// I/J/K/L for the sticks, Z and C for the triggers.
+    /// I/J/K/L for the sticks, Z and C for the triggers; mouse aim on.
     fn default() -> Self {
+        let one = |vk: u8| vec![vk];
         Mapping {
             buttons: FALLBACK_BUTTONS.to_vec(),
-            left_trigger: b'Z',
-            right_trigger: b'C',
-            left_up: b'W',
-            left_down: b'S',
-            left_left: b'A',
-            left_right: b'D',
-            right_up: b'I',
-            right_down: b'K',
-            right_left: b'J',
-            right_right: b'L',
+            left_trigger: one(b'Z'),
+            right_trigger: one(b'C'),
+            left_up: one(b'W'),
+            left_down: one(b'S'),
+            left_left: one(b'A'),
+            left_right: one(b'D'),
+            right_up: one(b'I'),
+            right_down: one(b'K'),
+            right_left: one(b'J'),
+            right_right: one(b'L'),
+            mouse_aim: true,
+            mouse_sensitivity: 0.1,
         }
     }
 }
@@ -170,6 +188,8 @@ impl Mapping {
     /// value unbinds. A line overrides its action's default; an unknown
     /// name warns and leaves that action alone (so a line whose keys are
     /// all nonsense keeps the default rather than silently unbinding).
+    /// `MouseAim` (on/off) and `MouseSensitivity` (deflection per pixel)
+    /// are options, not actions.
     fn load(text: &str) -> (Self, Vec<String>) {
         let mut map = Self::default();
         let mut warns = Vec::new();
@@ -182,6 +202,32 @@ impl Mapping {
                 warns.push(format!("line {}: not an assignment", at + 1));
                 continue;
             };
+            match action.trim().to_ascii_lowercase().as_str() {
+                "mouse" | "mouseaim" => {
+                    map.mouse_aim = match keys.trim().to_ascii_lowercase().as_str() {
+                        "" | "off" | "false" | "0" | "no" => false,
+                        "on" | "true" | "1" | "yes" => true,
+                        _ => {
+                            warns.push(format!("line {}: not on or off", at + 1));
+                            continue;
+                        }
+                    };
+                    continue;
+                }
+                "mousesensitivity" => {
+                    match keys.trim().parse::<f32>() {
+                        Ok(v) if (0.01..=2.0).contains(&v) => map.mouse_sensitivity = v,
+                        Ok(v) => {
+                            warns.push(format!("line {}: {v} out of 0.01..=2", at + 1));
+                        }
+                        Err(_) => {
+                            warns.push(format!("line {}: not a number", at + 1));
+                        }
+                    }
+                    continue;
+                }
+                _ => {}
+            }
             let mut bound = Vec::new();
             for name in keys.split([' ', ',']).filter(|k| !k.trim().is_empty()) {
                 match key_vk(name.trim()) {
@@ -197,11 +243,8 @@ impl Mapping {
                 map.buttons.retain(|(_, b)| *b != bit);
                 map.buttons.extend(bound.iter().map(|vk| (*vk, bit)));
             };
-            let mut analog = |slot: &mut u8| {
-                if bound.len() > 1 {
-                    warns.push(format!("line {}: one key per analog action", at + 1));
-                }
-                *slot = *bound.first().unwrap_or(&0);
+            let analog = |slot: &mut Vec<u8>| {
+                *slot = bound.clone();
             };
             match action.trim() {
                 "A" => bind(&mut map, A),
@@ -260,12 +303,30 @@ struct KeyState {
 
 const _: () = assert!(size_of::<KeyState>() == 12 && size_of::<PadState>() == 28);
 
+/// A mouse reading for one poll: the buttons held down (virtual keys
+/// 0x01-0x06, below the keyboard scan's range) and the cursor's movement
+/// since the previous poll, pixels, right and down positive.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct MouseState {
+    buttons: Vec<u8>,
+    dx: f32,
+    dy: f32,
+}
+
 /// Host input, or a fake in tests.
 trait Source: Send {
     /// The pad in host slot `slot`, `None` when the slot is empty.
     fn pad(&mut self, slot: usize) -> Option<PadState>;
     /// Keys held down; none while the title's window lacks focus.
     fn keys(&mut self) -> Vec<KeyState>;
+    /// Mouse buttons held and cursor movement since the last call. Buttons
+    /// read while the window has focus; the position is tracked (and the
+    /// cursor sprung back to the window's centre) only while mouse aim is
+    /// enabled, so a disabled aim never fights the desktop for the cursor.
+    fn mouse(&mut self, aim: bool) -> MouseState {
+        let _ = aim;
+        MouseState::default()
+    }
     /// Scripted diagnostic keys (`VICTORY_KEYS`), independent of focus.
     #[cfg(any(test, feature = "diagnostics"))]
     fn scripted_keys(&mut self) -> Vec<KeyState> {
@@ -275,32 +336,43 @@ trait Source: Send {
     fn rumble(&mut self, slot: usize, low: u16, high: u16);
 }
 
+#[cfg(any(test, feature = "diagnostics"))]
 fn fallback(keys: &[KeyState]) -> PadState {
-    fallback_with(&mapping(), keys)
+    fallback_with(&mapping(), keys, &MouseState::default())
 }
 
-/// The stand-in pad as one mapping sees it: a held key lights every
-/// button bound to it; opposing stick keys cancel.
-fn fallback_with(map: &Mapping, keys: &[KeyState]) -> PadState {
-    let on = |vk: u8| {
-        if vk != 0 && keys.iter().any(|k| k.virtual_key == vk) {
-            1.0
-        } else {
-            0.0
-        }
+/// The stand-in pad as one mapping sees it: a held key or mouse button
+/// lights every button bound to it (so one input may serve several
+/// actions); opposing stick keys cancel; mouse motion rides on top of the
+/// right stick when aim is on.
+fn fallback_with(map: &Mapping, keys: &[KeyState], mouse: &MouseState) -> PadState {
+    let lit = |vk: u8| {
+        vk != 0
+            && (keys.iter().any(|k| k.virtual_key == vk) || mouse.buttons.contains(&vk))
     };
+    let on = |list: &[u8]| -> f32 {
+        f32::from(list.iter().any(|&vk| lit(vk)))
+    };
+    let aim = |delta: f32| (delta * map.mouse_sensitivity).clamp(-1.0, 1.0);
+    let mut right_x = on(&map.right_right) - on(&map.right_left);
+    let mut right_y = on(&map.right_up) - on(&map.right_down);
+    if map.mouse_aim {
+        right_x = (right_x + aim(mouse.dx)).clamp(-1.0, 1.0);
+        // Down on the desktop is down on the stick; the pad's y grows up.
+        right_y = (right_y + aim(-mouse.dy)).clamp(-1.0, 1.0);
+    }
     PadState {
         buttons: map
             .buttons
             .iter()
-            .filter(|(vk, _)| on(*vk) != 0.0)
+            .filter(|(vk, _)| lit(*vk))
             .fold(0, |all, (_, bit)| all | bit),
-        left_trigger: on(map.left_trigger),
-        right_trigger: on(map.right_trigger),
-        left_x: on(map.left_right) - on(map.left_left),
-        left_y: on(map.left_up) - on(map.left_down),
-        right_x: on(map.right_right) - on(map.right_left),
-        right_y: on(map.right_up) - on(map.right_down),
+        left_trigger: on(&map.left_trigger),
+        right_trigger: on(&map.right_trigger),
+        left_x: on(&map.left_right) - on(&map.left_left),
+        left_y: on(&map.left_up) - on(&map.left_down),
+        right_x,
+        right_y,
     }
 }
 
@@ -689,16 +761,17 @@ impl Hub {
 
     /// Reads the host once; device callbacks run on the calling thread.
     fn poll(&self) {
-        let (pads, keys, scripted) = {
+        let (pads, keys, mouse, scripted) = {
             let mut source = lock(&self.source);
             let pads: [_; PADS] = std::array::from_fn(|slot| source.pad(slot));
             #[cfg(any(test, feature = "diagnostics"))]
             let scripted = source.scripted_keys();
             #[cfg(not(any(test, feature = "diagnostics")))]
             let scripted: [KeyState; 0] = [];
-            (pads, source.keys(), scripted)
+            let aim = mapping().mouse_aim;
+            (pads, source.keys(), source.mouse(aim), scripted)
         };
-        let events = self.state().poll(&self.devices, pads, keys, &scripted);
+        let events = self.state().poll(&self.devices, pads, keys, &mouse, &scripted);
         self.deliver(events);
     }
 
@@ -743,6 +816,7 @@ impl State {
         devices: &[Device; DEVICES],
         pads: [Option<PadState>; PADS],
         keys: Vec<KeyState>,
+        mouse: &MouseState,
         scripted: &[KeyState],
     ) -> Vec<Event> {
         let now = now();
@@ -768,7 +842,7 @@ impl State {
             self.update(devices, slot, pad.map(Value::Pad), now, &mut events);
         }
         let fallback = (!any_pad).then(|| {
-            let base = fallback(&keys);
+            let base = fallback_with(&mapping(), &keys, mouse);
             #[cfg(any(test, feature = "diagnostics"))]
             if !scripted.is_empty() {
                 return Value::Pad(merge_pad(base, fallback(scripted)));
@@ -1401,6 +1475,8 @@ mod host {
     use std::time::{Duration, Instant};
 
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW,
     };
@@ -1413,7 +1489,7 @@ mod host {
         XInputSetState,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowThreadProcessId,
+        GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId, SetCursorPos,
     };
 
     use super::*;
@@ -1458,6 +1534,9 @@ mod host {
     #[derive(Default)]
     pub(super) struct Host {
         empty_until: [Option<Instant>; PADS],
+        /// The cursor where the last poll found (or sprang) it, so this
+        /// poll's motion is the pixels since then.
+        cursor: Option<(i32, i32)>,
     }
 
     fn key_state(vk: u8) -> KeyState {
@@ -1502,6 +1581,56 @@ mod host {
                 down.extend(held);
             }
             down.into_iter().map(key_state).collect()
+        }
+
+        fn mouse(&mut self, aim: bool) -> MouseState {
+            let mut m = MouseState::default();
+            if !focused() {
+                self.cursor = None;
+                return m;
+            }
+            // The five buttons live below the keyboard scan's range, as
+            // virtual keys the mapping holds directly.
+            for vk in [0x01u8, 0x02, 0x04, 0x05, 0x06] {
+                // SAFETY: plain queries.
+                if unsafe { GetAsyncKeyState(i32::from(vk)) } < 0 {
+                    m.buttons.push(vk);
+                }
+            }
+            let mut pt = POINT { x: 0, y: 0 };
+            // SAFETY: room for the point.
+            if unsafe { GetCursorPos(&mut pt) } == 0 {
+                self.cursor = None;
+                return m;
+            }
+            if let Some((x, y)) = self.cursor {
+                m.dx = (pt.x - x) as f32;
+                m.dy = (pt.y - y) as f32;
+            }
+            // Aiming springs the cursor back to the window's centre after
+            // every read: the motion arrives as a delta however far the
+            // cursor had wandered, and a full lean never hits a screen
+            // edge. Without aim the desktop keeps the cursor; we only
+            // watch where it got to, so a menu click survives.
+            let hwnd = unsafe { GetForegroundWindow() };
+            let mut rc = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            let mut corner = POINT { x: 0, y: 0 };
+            // SAFETY: plain queries; a dead window just fails them.
+            let centred = aim
+                && unsafe { GetClientRect(hwnd, &mut rc) } != 0
+                && unsafe { ClientToScreen(hwnd, &mut corner) } != 0
+                && unsafe { SetCursorPos(corner.x + rc.right / 2, corner.y + rc.bottom / 2) } != 0;
+            self.cursor = if centred {
+                Some((corner.x + rc.right / 2, corner.y + rc.bottom / 2))
+            } else {
+                Some((pt.x, pt.y))
+            };
+            m
         }
 
         #[cfg(any(test, feature = "diagnostics"))]
@@ -1599,6 +1728,7 @@ mod tests {
     struct FakeHost {
         pads: [Option<PadState>; PADS],
         keys: Vec<KeyState>,
+        mouse: MouseState,
         scripted: Vec<KeyState>,
         rumble: Vec<(usize, u16, u16)>,
     }
@@ -1611,6 +1741,14 @@ mod tests {
         }
         fn keys(&mut self) -> Vec<KeyState> {
             self.0.lock().unwrap().keys.clone()
+        }
+        fn mouse(&mut self, aim: bool) -> MouseState {
+            let mut m = self.0.lock().unwrap().mouse.clone();
+            if !aim {
+                m.dx = 0.0;
+                m.dy = 0.0;
+            }
+            m
         }
         fn scripted_keys(&mut self) -> Vec<KeyState> {
             self.0.lock().unwrap().scripted.clone()
@@ -1635,6 +1773,11 @@ mod tests {
         }
     }
 
+    /// The stand-in pad with the mouse at rest: the keyboard-only view.
+    fn stand_in(map: &Mapping, keys: &[KeyState]) -> PadState {
+        fallback_with(map, keys, &MouseState::default())
+    }
+
     #[test]
     fn key_names_parse_as_the_conf_spells_them() {
         assert_eq!(key_vk("w"), Some(b'W'));
@@ -1647,6 +1790,12 @@ mod tests {
         assert_eq!(key_vk("F12"), Some(0x7B));
         assert_eq!(key_vk("F13"), None);
         assert_eq!(key_vk("nope"), None);
+        // Mouse buttons join the names at their virtual-key codes.
+        assert_eq!(key_vk("MouseLeft"), Some(0x01));
+        assert_eq!(key_vk("mbutton2"), Some(0x02));
+        assert_eq!(key_vk("MB3"), Some(0x04));
+        assert_eq!(key_vk("mouseback"), Some(0x05));
+        assert_eq!(key_vk("mouseforward"), Some(0x06));
     }
 
     #[test]
@@ -1656,15 +1805,75 @@ mod tests {
         // "Bogus" is no action, "Wat" is no key; both warn, nothing else.
         assert_eq!(warns.len(), 2, "{warns:?}");
         // A takes K and now; the default Enter binds nothing anymore.
-        assert_eq!(fallback_with(&map, &[key(b'K')]).buttons, A);
-        assert_eq!(fallback_with(&map, &[key(0x0D)]).buttons, 0);
+        assert_eq!(stand_in(&map, &[key(b'K')]).buttons, A);
+        assert_eq!(stand_in(&map, &[key(0x0D)]).buttons, 0);
         // An unmapped action keeps its default (Y is still the Y key).
-        assert_eq!(fallback_with(&map, &[key(b'Y')]).buttons, Y);
+        assert_eq!(stand_in(&map, &[key(b'Y')]).buttons, Y);
         // The stick took the arrow key; the trigger line unbound C.
-        assert_eq!(fallback_with(&map, &[key(0x26)]).left_y, 1.0);
-        assert_eq!(fallback_with(&map, &[key(b'W')]).left_y, 0.0);
-        assert_eq!(fallback_with(&map, &[key(b'C')]).right_trigger, 0.0);
-        assert_eq!(fallback_with(&map, &[key(b'Z')]).left_trigger, 1.0);
+        assert_eq!(stand_in(&map, &[key(0x26)]).left_y, 1.0);
+        assert_eq!(stand_in(&map, &[key(b'W')]).left_y, 0.0);
+        assert_eq!(stand_in(&map, &[key(b'C')]).right_trigger, 0.0);
+        assert_eq!(stand_in(&map, &[key(b'Z')]).left_trigger, 1.0);
+    }
+
+    #[test]
+    fn one_input_can_serve_several_actions_and_several_keys_one_action() {
+        let (map, warns) = Mapping::load("A = K\nB = K\nLeftStickUp = W Up\n");
+        assert!(warns.is_empty(), "{warns:?}");
+        // One key, two actions: the pad lights both.
+        assert_eq!(stand_in(&map, &[key(b'K')]).buttons, A | B);
+        // One analog action, two keys: either drives it.
+        assert_eq!(stand_in(&map, &[key(b'W')]).left_y, 1.0);
+        assert_eq!(stand_in(&map, &[key(0x26)]).left_y, 1.0);
+    }
+
+    #[test]
+    fn the_mouse_rides_the_right_stick_and_the_options_rule_it() {
+        let map = Mapping::default(); // aim on, ten pixels to a full lean
+        assert!(map.mouse_aim);
+        assert_eq!(map.mouse_sensitivity, 0.1);
+        // A drag right leans the stick right; up on screen is up on the pad.
+        assert_eq!(
+            fallback_with(&map, &[], &MouseState { dx: 10.0, ..Default::default() }).right_x,
+            1.0
+        );
+        assert_eq!(
+            fallback_with(&map, &[], &MouseState { dy: -5.0, ..Default::default() }).right_y,
+            0.5
+        );
+        // Motion adds to the keys and clamps with them, never past a lean.
+        assert_eq!(
+            fallback_with(&map, &[key(b'L')], &MouseState { dx: 50.0, ..Default::default() })
+                .right_x,
+            1.0
+        );
+        assert_eq!(
+            fallback_with(&map, &[key(b'J')], &MouseState { dx: 10.0, ..Default::default() })
+                .right_x,
+            0.0
+        );
+        // A mouse button lights every action wearing it, keys included.
+        let (bound, warns) = Mapping::load("A = MouseLeft\nB = MouseLeft Space\n");
+        assert!(warns.is_empty(), "{warns:?}");
+        let click = MouseState { buttons: vec![0x01], ..Default::default() };
+        assert_eq!(fallback_with(&bound, &[], &click).buttons, A | B);
+        assert_eq!(stand_in(&bound, &[key(0x20)]).buttons, B);
+        // And the options move or steady the aim.
+        let (off, w1) = Mapping::load("Mouse = off\nMouseSensitivity = 0.25\n");
+        let (slow, w2) = Mapping::load("MouseSensitivity = 0.25\n");
+        assert!(w1.is_empty() && w2.is_empty(), "{w1:?} {w2:?}");
+        assert_eq!(
+            fallback_with(&off, &[], &MouseState { dx: 40.0, ..Default::default() }).right_x,
+            0.0
+        );
+        assert_eq!(
+            fallback_with(&slow, &[], &MouseState { dx: 2.0, ..Default::default() }).right_x,
+            0.5
+        );
+        // Junk warns and the default stands.
+        let (junk, w3) = Mapping::load("Mouse = maybe\nMouseSensitivity = 40\n");
+        assert_eq!(w3.len(), 2, "{w3:?}");
+        assert!(junk.mouse_aim && junk.mouse_sensitivity == 0.1);
     }
 
     #[test]
@@ -1680,8 +1889,8 @@ mod tests {
             checked: None,
         };
         let at = Instant::now();
-        assert_eq!(fallback_with(live.get(at), &[key(b'K')]).buttons, A);
-        assert_eq!(fallback_with(live.get(at), &[key(0x0D)]).buttons, 0);
+        assert_eq!(stand_in(live.get(at), &[key(b'K')]).buttons, A);
+        assert_eq!(stand_in(live.get(at), &[key(0x0D)]).buttons, 0);
         std::fs::write(&path, "A = L\n").unwrap();
         // Two writes this close can share a modification time (Windows
         // runners): the second is dated a second later, as an edit would be.
@@ -1693,11 +1902,11 @@ mod tests {
             .set_modified(first + std::time::Duration::from_secs(1))
             .unwrap();
         // inside the recheck second, the file is not looked at again
-        assert_eq!(fallback_with(live.get(at), &[key(b'K')]).buttons, A);
+        assert_eq!(stand_in(live.get(at), &[key(b'K')]).buttons, A);
         // past it, the new file is in effect
         let later = at + RECHECK * 2;
-        assert_eq!(fallback_with(live.get(later), &[key(b'L')]).buttons, A);
-        assert_eq!(fallback_with(live.get(later), &[key(b'K')]).buttons, 0);
+        assert_eq!(stand_in(live.get(later), &[key(b'L')]).buttons, A);
+        assert_eq!(stand_in(live.get(later), &[key(b'K')]).buttons, 0);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -1712,8 +1921,26 @@ mod tests {
         assert!(warns.is_empty(), "example conf warns: {warns:?}");
         // The full stand-in pad: 14 button bindings and every analog bound.
         assert_eq!(map.buttons.len(), 14);
-        assert_eq!(map.left_up, b'W');
-        assert_eq!(map.right_trigger, b'C');
+        assert_eq!(map.left_up, [b'W']);
+        assert_eq!(map.right_trigger, [b'C']);
+        assert!(map.mouse_aim);
+    }
+
+    #[test]
+    fn mouse_motion_feeds_the_stand_in_pad_through_the_hub() {
+        let (hub, host) = fake();
+        let log = Log::default();
+        register(hub, GAMEPAD_KIND, 2, &log);
+        host.lock().unwrap().mouse =
+            MouseState { dx: 2.0, buttons: vec![0x01], ..Default::default() };
+        hub.poll();
+        let r = current(hub, GAMEPAD_KIND, FALLBACK).unwrap();
+        let state = pad(r);
+        release(r);
+        // The default mapping aims with motion (0.1 per pixel) but binds no
+        // button to the left click, so the stick moves and buttons stay dark.
+        assert_eq!(state.right_x, 0.2);
+        assert_eq!(state.buttons, 0);
     }
 
     fn slot<F: Copy, T>(object: *const T, offset: usize) -> F {
