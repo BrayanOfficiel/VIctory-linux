@@ -1,0 +1,78 @@
+--- a/crates/victory-formats/src/bcpack.rs	2026-11-29 13:07:48.232414335 +0100
++++ b/crates/victory-formats/src/bcpack.rs	2026-11-29 13:08:24.181440125 +0100
+@@ -118,6 +118,13 @@
+     }
+ }
+ 
++/// `VICTORY_BC7_SKIP_WIDTHS=1`: the BC7 dictionary read as before the fix
++/// (the widths word skipped), to compare pictures.
++fn bc7_skip_widths() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ON.get_or_init(|| std::env::var_os("VICTORY_BC7_SKIP_WIDTHS").is_some_and(|v| v == "1"))
++}
++
+ impl Tables {
+     /// The tables VIctory ships with.
+     pub fn builtin() -> Result<Tables, Error> {
+@@ -222,16 +229,22 @@
+                     bits: [r.u8(), r.u8()],
+                     ..Default::default()
+                 };
+-                if entry == 0 {
+-                    // The first entry has all 32 indices right after the
+-                    // width bytes (Belobug/VIctory-Belobug-AMD PR #181).
++                if entry == 0 || !bc7_skip_widths() {
++                    // Microsoft's decoder takes the word after the widths
++                    // (the widths again in all entries but the first) as
++                    // pixel 0's index, so the stored indices land one pixel
++                    // late and the last spills into set 1, which no entry
++                    // uses (0 bits). Checked against BCPack.dll: 2,101,646
++                    // of the title's 2,866,176 BC7 blocks differed before
++                    // (trustno1-coder/VIctory-NVIDIA f9de61c5, Leonida
++                    // b589e0fe). Entry 0: Belobug/VIctory-Belobug-AMD #181.
+                     for v in ix.ix.as_flattened_mut() {
+                         *v = r.u16() as i16;
+                     }
+                 } else {
+-                    // Unused: the widths again in all entries but the first.
++                    // `VICTORY_BC7_SKIP_WIDTHS=1`: as before, the widths
++                    // word skipped and 31 indices read (comparisons only).
+                     r.u16();
+-                    // Only 15 slots for set 1, which no entry uses (0 bits).
+                     for v in &mut ix.ix.as_flattened_mut()[..31] {
+                         *v = r.u16() as i16;
+                     }
+@@ -1179,9 +1192,11 @@
+     #[test]
+     fn bc7_dictionary_entries_keep_their_indices() {
+         let t = super::Tables::builtin().unwrap();
+-        // Entry 0 has no repeated width word; later entries repeat the widths.
++        // Entry 0 has no repeated width word; in later entries the repeated
++        // widths are pixel 0's index, and the stored indices follow it.
+         assert_eq!(t.bc7[0].1.ix[0][..3], [2, 1, 0]);
+-        assert_eq!(t.bc7[1].1.ix[0][..3], [1, 0, 0]);
++        let widths = i16::from(t.bc7[1].1.bits[0]) | i16::from(t.bc7[1].1.bits[1]) << 8;
++        assert_eq!(t.bc7[1].1.ix[0][..3], [widths, 1, 0]);
+     }
+ 
+     use super::*;
+@@ -1610,14 +1625,15 @@
+         assert!(n > 0);
+     }
+ 
+-    /// A dictionary entry stands in for a block the decoder made: a set with
+-    /// 0 index bits holds no indices, and pixel 0 is the anchor (top bit clear).
++    /// Dictionary entries as Microsoft's decoder reads them (checked against
++    /// BCPack.dll): pixel 0 holds the widths word in all entries but the
++    /// first, and set 1 never has index bits.
+     #[test]
+     fn bc7_dictionary_indices_line_up() {
+         let t = Tables::builtin().unwrap();
+         for (k, (_, ix)) in t.bc7.iter().enumerate() {
+-            let anchor = 0..1 << (ix.bits[0] - 1);
+-            let ok = (ix.bits[1] != 0 || ix.ix[1] == [0; 16]) && anchor.contains(&ix.ix[0][0]);
++            let widths = i16::from(ix.bits[0]) | i16::from(ix.bits[1]) << 8;
++            let ok = ix.bits[1] == 0 && (k == 0 || ix.ix[0][0] == widths);
+             assert!(ok, "entry {k}: {:?}", ix.ix);
+         }
+     }
