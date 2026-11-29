@@ -1683,6 +1683,15 @@ mod tests {
         assert_eq!(fallback_with(live.get(at), &[key(b'K')]).buttons, A);
         assert_eq!(fallback_with(live.get(at), &[key(0x0D)]).buttons, 0);
         std::fs::write(&path, "A = L\n").unwrap();
+        // Two writes this close can share a modification time (Windows
+        // runners): the second is dated a second later, as an edit would be.
+        let first = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(first + std::time::Duration::from_secs(1))
+            .unwrap();
         // inside the recheck second, the file is not looked at again
         assert_eq!(fallback_with(live.get(at), &[key(b'K')]).buttons, A);
         // past it, the new file is in effect
