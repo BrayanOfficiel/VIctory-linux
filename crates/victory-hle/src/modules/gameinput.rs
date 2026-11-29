@@ -218,7 +218,11 @@ impl Smoother {
     /// or fall means the raw key for that edge, so the all zero
     /// default reproduces the binary keyboard exactly.
     fn step(&mut self, lit: bool, now: u64, sm: &Smoothing) -> f32 {
-        let dt = if self.primed { now.saturating_sub(self.last).min(200_000) } else { 0 };
+        let dt = if self.primed {
+            now.saturating_sub(self.last).min(200_000)
+        } else {
+            0
+        };
         self.last = now;
         self.primed = true;
         if lit {
@@ -295,8 +299,11 @@ impl Mapping {
                     continue;
                 }
                 "ltsmoothing" | "rtsmoothing" => {
-                    let slot =
-                        if action.trim().eq_ignore_ascii_case("ltsmoothing") { &mut map.left_smooth } else { &mut map.right_smooth };
+                    let slot = if action.trim().eq_ignore_ascii_case("ltsmoothing") {
+                        &mut map.left_smooth
+                    } else {
+                        &mut map.right_smooth
+                    };
                     match parse_smoothing(keys.trim()) {
                         Ok(sm) => *slot = sm,
                         Err(what) => warns.push(format!("line {}: {what}", at + 1)),
@@ -366,11 +373,17 @@ fn parse_smoothing(value: &str) -> Result<Smoothing, &'static str> {
     let pct = |w: &str| w.parse::<f32>().ok().filter(|v| (0.0..=100.0).contains(v));
     match words.as_slice() {
         [] | ["off"] => Ok(Smoothing::default()),
-        ["on"] => Ok(Smoothing { rise: 0.25, fall: 0.4, snap: 0.05 }),
+        ["on"] => Ok(Smoothing {
+            rise: 0.25,
+            fall: 0.4,
+            snap: 0.05,
+        }),
         [r, f, s] => match (ms(r), ms(f), pct(s)) {
-            (Some(r), Some(f), Some(s)) => {
-                Ok(Smoothing { rise: r / 1000.0, fall: f / 1000.0, snap: s / 100.0 })
-            }
+            (Some(r), Some(f), Some(s)) => Ok(Smoothing {
+                rise: r / 1000.0,
+                fall: f / 1000.0,
+                snap: s / 100.0,
+            }),
             _ => Err("want rise fall in ms and snap in percent (or on/off)"),
         },
         _ => Err("want off, on, or rise fall snap"),
@@ -446,12 +459,9 @@ fn fallback(keys: &[KeyState]) -> PadState {
 /// right stick when aim is on.
 fn fallback_with(map: &Mapping, keys: &[KeyState], mouse: &MouseState) -> PadState {
     let lit = |vk: u8| {
-        vk != 0
-            && (keys.iter().any(|k| k.virtual_key == vk) || mouse.buttons.contains(&vk))
+        vk != 0 && (keys.iter().any(|k| k.virtual_key == vk) || mouse.buttons.contains(&vk))
     };
-    let on = |list: &[u8]| -> f32 {
-        f32::from(list.iter().any(|&vk| lit(vk)))
-    };
+    let on = |list: &[u8]| -> f32 { f32::from(list.iter().any(|&vk| lit(vk))) };
     let aim = |delta: f32| (delta * map.mouse_sensitivity).clamp(-1.0, 1.0);
     let mut right_x = on(&map.right_right) - on(&map.right_left);
     let mut right_y = on(&map.right_up) - on(&map.right_down);
@@ -875,7 +885,9 @@ impl Hub {
             let aim = mapping().mouse_aim;
             (pads, source.keys(), source.mouse(aim), scripted)
         };
-        let events = self.state().poll(&self.devices, pads, keys, &mouse, &scripted);
+        let events = self
+            .state()
+            .poll(&self.devices, pads, keys, &mouse, &scripted);
         self.deliver(events);
     }
 
@@ -948,8 +960,12 @@ impl State {
         let fallback = (!any_pad).then(|| {
             let map = mapping();
             let mut base = fallback_with(&map, &keys, mouse);
-            base.left_trigger = self.sm_left.step(base.left_trigger > 0.5, now, &map.left_smooth);
-            base.right_trigger = self.sm_right.step(base.right_trigger > 0.5, now, &map.right_smooth);
+            base.left_trigger = self
+                .sm_left
+                .step(base.left_trigger > 0.5, now, &map.left_smooth);
+            base.right_trigger =
+                self.sm_right
+                    .step(base.right_trigger > 0.5, now, &map.right_smooth);
             #[cfg(any(test, feature = "diagnostics"))]
             if !scripted.is_empty() {
                 return Value::Pad(merge_pad(base, fallback(scripted)));
@@ -1581,11 +1597,11 @@ pub(crate) fn module() -> HleModule {
 mod host {
     use std::time::{Duration, Instant};
 
-    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::Foundation::{POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW,
+        GetAsyncKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, ReleaseCapture, SetCapture,
     };
     use windows_sys::Win32::UI::Input::XboxController::{
         XINPUT_GAMEPAD, XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_BACK,
@@ -1644,6 +1660,27 @@ mod host {
         /// The cursor where the last poll found (or sprang) it, so this
         /// poll's motion is the pixels since then.
         cursor: Option<(i32, i32)>,
+        /// Whether the Windows capture that Xwayland trades for a real
+        /// pointer lock is ours right now.
+        grabbed: bool,
+        /// Capture attempts, so a failing cross-thread grab retries at
+        /// about two a second instead of every poll.
+        grab_tries: u32,
+    }
+
+    impl Host {
+        /// Gives the cursor back: without the capture Wine drops the X
+        /// grab, KWin lifts the lock, and the desktop owns its pointer
+        /// again so menus and the rest of the desktop stay usable.
+        fn drop_grab(&mut self) {
+            if self.grabbed {
+                // SAFETY: plain call; with no capture held it is a no-op.
+                unsafe { ReleaseCapture() };
+                self.grabbed = false;
+                tracing::info!("mouse aim: released the pointer");
+            }
+            self.grab_tries = 0;
+        }
     }
 
     fn key_state(vk: u8) -> KeyState {
@@ -1693,6 +1730,7 @@ mod host {
         fn mouse(&mut self, aim: bool) -> MouseState {
             let mut m = MouseState::default();
             if !focused() {
+                self.drop_grab();
                 self.cursor = None;
                 return m;
             }
@@ -1732,6 +1770,27 @@ mod host {
                 && unsafe { GetClientRect(hwnd, &mut rc) } != 0
                 && unsafe { ClientToScreen(hwnd, &mut corner) } != 0
                 && unsafe { SetCursorPos(corner.x + rc.right / 2, corner.y + rc.bottom / 2) } != 0;
+            // Wayland honors a cursor warp only behind a pointer lock,
+            // and Xwayland asks for that lock only while an X client
+            // holds the pointer: taking the Windows capture makes Wine
+            // grab on X, KWin lock the pointer, and the spring-back
+            // above move the motion stream instead of a shadow of it.
+            if aim && !self.grabbed {
+                self.grab_tries += 1;
+                if self.grab_tries % 64 == 1 {
+                    // SAFETY: a plain capture of the focused title
+                    // window; a cross-thread refusal gives null back.
+                    let got = unsafe { SetCapture(hwnd) };
+                    self.grabbed = got as usize != 0;
+                    tracing::info!(
+                        grabbed = self.grabbed,
+                        got = got as usize,
+                        "mouse aim: capture attempt (X grab -> Wayland lock)"
+                    );
+                }
+            } else if !aim {
+                self.drop_grab();
+            }
             self.cursor = if centred {
                 Some((corner.x + rc.right / 2, corner.y + rc.bottom / 2))
             } else {
@@ -1843,7 +1902,11 @@ mod tests {
 
     #[test]
     fn a_half_duty_tap_settles_near_the_middle() {
-        let sm = Smoothing { rise: 0.25, fall: 0.25, snap: 0.05 }; // the taps stay inside the margins
+        let sm = Smoothing {
+            rise: 0.25,
+            fall: 0.25,
+            snap: 0.05,
+        }; // the taps stay inside the margins
         let mut s = Smoother::default();
         // 4 Hz tapping, half duty: 125 ms down, 125 ms up, at 8 ms polls.
         let mut t = 0u64;
@@ -1879,7 +1942,11 @@ mod tests {
 
     #[test]
     fn a_long_press_snaps_full_and_release_falls() {
-        let sm = Smoothing { rise: 0.4, fall: 0.2, snap: 0.5 };
+        let sm = Smoothing {
+            rise: 0.4,
+            fall: 0.2,
+            snap: 0.5,
+        };
         let mut s = Smoother::default();
         let mut t = 0u64;
         // Chase past the top clamp: it must complete to exactly 1.
@@ -1904,15 +1971,32 @@ mod tests {
         let (m, w) = Mapping::load("RTsmoothing = off\n");
         assert!(w.is_empty() && m.right_smooth == Smoothing::default());
         let (m, w) = Mapping::load("LTsmoothing = on\n");
-        assert!(w.is_empty() && m.left_smooth == Smoothing { rise: 0.25, fall: 0.4, snap: 0.05 });
+        assert!(
+            w.is_empty()
+                && m.left_smooth
+                    == Smoothing {
+                        rise: 0.25,
+                        fall: 0.4,
+                        snap: 0.05
+                    }
+        );
         let (m, w) = Mapping::load("RTsmoothing = 100 200 80\n");
         assert!(
             w.is_empty()
-                && m.right_smooth == Smoothing { rise: 0.1, fall: 0.2, snap: 0.8 }
+                && m.right_smooth
+                    == Smoothing {
+                        rise: 0.1,
+                        fall: 0.2,
+                        snap: 0.8
+                    }
         );
         let (m, w) = Mapping::load("RTsmoothing = nonsense\n");
         assert_eq!(w.len(), 1, "a bad triple warns");
-        assert_eq!(m.right_smooth, Smoothing::default(), "and keeps the default");
+        assert_eq!(
+            m.right_smooth,
+            Smoothing::default(),
+            "and keeps the default"
+        );
     }
 
     #[derive(Default)]
@@ -2025,28 +2109,61 @@ mod tests {
         assert_eq!(map.mouse_sensitivity, 0.1);
         // A drag right leans the stick right; up on screen is up on the pad.
         assert_eq!(
-            fallback_with(&map, &[], &MouseState { dx: 10.0, ..Default::default() }).right_x,
+            fallback_with(
+                &map,
+                &[],
+                &MouseState {
+                    dx: 10.0,
+                    ..Default::default()
+                }
+            )
+            .right_x,
             1.0
         );
         assert_eq!(
-            fallback_with(&map, &[], &MouseState { dy: -5.0, ..Default::default() }).right_y,
+            fallback_with(
+                &map,
+                &[],
+                &MouseState {
+                    dy: -5.0,
+                    ..Default::default()
+                }
+            )
+            .right_y,
             0.5
         );
         // Motion adds to the keys and clamps with them, never past a lean.
         assert_eq!(
-            fallback_with(&map, &[key(b'L')], &MouseState { dx: 50.0, ..Default::default() })
-                .right_x,
+            fallback_with(
+                &map,
+                &[key(b'L')],
+                &MouseState {
+                    dx: 50.0,
+                    ..Default::default()
+                }
+            )
+            .right_x,
             1.0
         );
         assert_eq!(
-            fallback_with(&map, &[key(b'J')], &MouseState { dx: 10.0, ..Default::default() })
-                .right_x,
+            fallback_with(
+                &map,
+                &[key(b'J')],
+                &MouseState {
+                    dx: 10.0,
+                    ..Default::default()
+                }
+            )
+            .right_x,
             0.0
         );
         // A mouse button lights every action wearing it, keys included.
         let (bound, warns) = Mapping::load("A = MouseLeft\nB = MouseLeft Space\n");
         assert!(warns.is_empty(), "{warns:?}");
-        let click = MouseState { buttons: vec![0x01], ..Default::default() };
+        let click = MouseState {
+            buttons: vec![0x01],
+            ..Default::default()
+        };
         assert_eq!(fallback_with(&bound, &[], &click).buttons, A | B);
         assert_eq!(stand_in(&bound, &[key(0x20)]).buttons, B);
         // And the options move or steady the aim.
@@ -2054,11 +2171,27 @@ mod tests {
         let (slow, w2) = Mapping::load("MouseSensitivity = 0.25\n");
         assert!(w1.is_empty() && w2.is_empty(), "{w1:?} {w2:?}");
         assert_eq!(
-            fallback_with(&off, &[], &MouseState { dx: 40.0, ..Default::default() }).right_x,
+            fallback_with(
+                &off,
+                &[],
+                &MouseState {
+                    dx: 40.0,
+                    ..Default::default()
+                }
+            )
+            .right_x,
             0.0
         );
         assert_eq!(
-            fallback_with(&slow, &[], &MouseState { dx: 2.0, ..Default::default() }).right_x,
+            fallback_with(
+                &slow,
+                &[],
+                &MouseState {
+                    dx: 2.0,
+                    ..Default::default()
+                }
+            )
+            .right_x,
             0.5
         );
         // Junk warns and the default stands.
@@ -2122,8 +2255,11 @@ mod tests {
         let (hub, host) = fake();
         let log = Log::default();
         register(hub, GAMEPAD_KIND, 2, &log);
-        host.lock().unwrap().mouse =
-            MouseState { dx: 2.0, buttons: vec![0x01], ..Default::default() };
+        host.lock().unwrap().mouse = MouseState {
+            dx: 2.0,
+            buttons: vec![0x01],
+            ..Default::default()
+        };
         hub.poll();
         let r = current(hub, GAMEPAD_KIND, FALLBACK).unwrap();
         let state = pad(r);

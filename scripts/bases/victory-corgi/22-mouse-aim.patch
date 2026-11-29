@@ -230,7 +230,7 @@
          self.update(devices, FALLBACK, fallback, now, &mut events);
          self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);
          events
-@@ -1369,6 +1445,8 @@
+@@ -1369,9 +1445,11 @@
  mod host {
      use std::time::{Duration, Instant};
  
@@ -238,7 +238,11 @@
 +    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
      use windows_sys::Win32::System::Threading::GetCurrentProcessId;
      use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-         GetAsyncKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW,
+-        GetAsyncKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW,
++        GetAsyncKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, ReleaseCapture, SetCapture,
+     };
+     use windows_sys::Win32::UI::Input::XboxController::{
+         XINPUT_GAMEPAD, XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_BACK,
 @@ -1382,7 +1460,7 @@
          XInputSetState,
      };
@@ -248,22 +252,44 @@
      };
  
      use super::*;
-@@ -1427,6 +1505,8 @@
+@@ -1427,6 +1505,29 @@
      #[derive(Default)]
      pub(super) struct Host {
          empty_until: [Option<Instant>; PADS],
 +        /// The cursor as the last poll left it, screen pixels.
 +        cursor: Option<(i32, i32)>,
++        /// Whether the Windows capture that Xwayland trades for a real
++        /// pointer lock is ours right now.
++        grabbed: bool,
++        /// Capture attempts, so a failing cross-thread grab retries at
++        /// about two a second instead of every poll.
++        grab_tries: u32,
++    }
++
++    impl Host {
++        /// Gives the cursor back: without the capture Wine drops the X
++        /// grab, KWin lifts the lock, and the desktop owns its pointer
++        /// again so menus and the rest of the desktop stay usable.
++        fn drop_grab(&mut self) {
++            if self.grabbed {
++                // SAFETY: plain call; with no capture held it is a no-op.
++                unsafe { ReleaseCapture() };
++                self.grabbed = false;
++                tracing::info!("mouse aim: released the pointer");
++            }
++            self.grab_tries = 0;
++        }
      }
  
      impl Source for Host {
-@@ -1499,6 +1579,56 @@
+@@ -1499,6 +1600,78 @@
                  .collect()
          }
  
 +        fn mouse(&mut self, aim: bool) -> MouseState {
 +            let mut m = MouseState::default();
 +            if !focused() {
++                self.drop_grab();
 +                self.cursor = None;
 +                return m;
 +            }
@@ -303,6 +329,27 @@
 +                && unsafe { GetClientRect(hwnd, &mut rc) } != 0
 +                && unsafe { ClientToScreen(hwnd, &mut corner) } != 0
 +                && unsafe { SetCursorPos(corner.x + rc.right / 2, corner.y + rc.bottom / 2) } != 0;
++            // Wayland honors a cursor warp only behind a pointer lock,
++            // and Xwayland asks for that lock only while an X client
++            // holds the pointer: taking the Windows capture makes Wine
++            // grab on X, KWin lock the pointer, and the spring-back
++            // above move the motion stream instead of a shadow of it.
++            if aim && !self.grabbed {
++                self.grab_tries += 1;
++                if self.grab_tries % 64 == 1 {
++                    // SAFETY: a plain capture of the focused title
++                    // window; a cross-thread refusal gives null back.
++                    let got = unsafe { SetCapture(hwnd) };
++                    self.grabbed = got as usize != 0;
++                    tracing::info!(
++                        grabbed = self.grabbed,
++                        got = got as usize,
++                        "mouse aim: capture attempt (X grab -> Wayland lock)"
++                    );
++                }
++            } else if !aim {
++                self.drop_grab();
++            }
 +            self.cursor = if centred {
 +                Some((corner.x + rc.right / 2, corner.y + rc.bottom / 2))
 +            } else {
@@ -314,7 +361,7 @@
          fn rumble(&mut self, slot: usize, low: u16, high: u16) {
              let speeds = XINPUT_VIBRATION {
                  wLeftMotorSpeed: low,
-@@ -2061,6 +2191,71 @@
+@@ -2061,6 +2234,71 @@
          assert_eq!(key_vk("nope"), None);
      }
  
@@ -386,7 +433,7 @@
      #[test]
      fn conf_lines_override_defaults_and_nonsense_keeps_them() {
          let (map, warns) =
-@@ -2068,15 +2263,15 @@
+@@ -2068,15 +2306,15 @@
          // "Bogus" is no action, "Wat" is no key; both warn, nothing else.
          assert_eq!(warns.len(), 2, "{warns:?}");
          // A takes K and now; the default Enter binds nothing anymore.
@@ -409,7 +456,7 @@
      }
  
      #[test]
-@@ -2092,15 +2287,15 @@
+@@ -2092,15 +2330,15 @@
              checked: None,
          };
          let at = Instant::now();
