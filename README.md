@@ -161,6 +161,8 @@ is victory-corgi's own.
 | `VICTORY_BVH_MISS` | 1 | Ray walks miss every node while the ray-tracing structures are not built: missed rays find the sky, indoors too (the two guards below). |
 | `VICTORY_AMBIENT_ALPHA` | 4 | The light of glass, particles and dust in the air held to 4 times the light around: no white specks floating in rooms. |
 | `VICTORY_REFLECT_MOST` | 0.5 | Reflections held to half the room's light: no white snow on floors, no glowing eyes, clean glass (Jason's terrarium). |
+| `VICTORY_SKIN_FILL` | 1 | Skin's probe atlas gets the ambient light estimate: faces lit like the rest of the body. |
+| `VICTORY_SKIN_LAYERS` | off | Skin's probe layers left as the title writes them (filled, the face turns grey against the body). |
 | `VICTORY_OWN_UPSCALER` | 1 | The title's own upscaler from the render scale to the window. |
 | `VICTORY_COMPOSE` | 1 | The Series S interface plane laid over the picture. |
 | `VICTORY_D3D12_DRED` | light | Device-removed data kept for crash reports. |
