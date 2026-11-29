@@ -158,7 +158,9 @@ is victory-corgi's own.
 | `VICTORY_SKIP_PIPELINES` | none | No pipeline is skipped. |
 | `VICTORY_DYNAMIC_SLOTS` | 524288 | Room for descriptor tables (fewer ran out in busy places). |
 | `VICTORY_AMBIENT` | 0.8 | Share of the ambient light estimate that stands in for the title's ray-traced light. |
-| `VICTORY_BVH_MISS` | 1 | Ray walks miss every node while the ray-tracing structures are not built. Suspected of the white grain seen indoors on an RTX 5060 Ti (not confirmed). |
+| `VICTORY_BVH_MISS` | 1 | Ray walks miss every node while the ray-tracing structures are not built: missed rays find the sky, indoors too (the two guards below). |
+| `VICTORY_AMBIENT_ALPHA` | 4 | The light of glass, particles and dust in the air held to 4 times the light around: no white specks floating in rooms. |
+| `VICTORY_REFLECT_MOST` | 0.5 | Reflections held to half the room's light: no white snow on floors, no glowing eyes, clean glass (Jason's terrarium). |
 | `VICTORY_OWN_UPSCALER` | 1 | The title's own upscaler from the render scale to the window. |
 | `VICTORY_COMPOSE` | 1 | The Series S interface plane laid over the picture. |
 | `VICTORY_D3D12_DRED` | light | Device-removed data kept for crash reports. |
