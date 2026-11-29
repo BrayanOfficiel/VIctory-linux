@@ -322,18 +322,18 @@ impl eframe::App for Editor {
 
             // Clicks land on whichever box holds the pointer; a click
             // beside the boxes drops the selection.
-            if response.clicked() || response.secondary_clicked() {
-                if let Some(pos) = response.interact_pointer_pos() {
-                    let hit = Self::chips(panel, image, scale)
-                        .into_iter()
-                        .find(|(_, chip, _)| chip.contains(pos));
-                    match hit {
-                        Some((action, _, _)) if response.secondary_clicked() => self.unbind(action),
-                        Some((action, _, _)) => {
-                            self.selected = (self.selected != Some(action)).then_some(action);
-                        }
-                        None => self.selected = None,
+            if (response.clicked() || response.secondary_clicked())
+                && let Some(pos) = response.interact_pointer_pos()
+            {
+                let hit = Self::chips(panel, image, scale)
+                    .into_iter()
+                    .find(|(_, chip, _)| chip.contains(pos));
+                match hit {
+                    Some((action, _, _)) if response.secondary_clicked() => self.unbind(action),
+                    Some((action, _, _)) => {
+                        self.selected = (self.selected != Some(action)).then_some(action);
                     }
+                    None => self.selected = None,
                 }
             }
         });

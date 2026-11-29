@@ -97,9 +97,7 @@ pub fn set_binding(text: &mut String, action: &str, keys: &[&str]) {
         kept.push(line);
     }
     let mut out = kept.join("\n");
-    if !text.ends_with('\n') {
-        out.push('\n');
-    } else if !out.ends_with('\n') {
+    if !text.ends_with('\n') || !out.ends_with('\n') {
         out.push('\n');
     }
     *text = out;
