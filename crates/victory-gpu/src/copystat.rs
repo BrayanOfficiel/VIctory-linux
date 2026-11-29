@@ -133,10 +133,13 @@ const PATHS: [&str; 8] = [
     "heap pages",
 ];
 
-/// Per set of paths (a bit each) that asked for one copy's refresh:
-/// bytes checked, bytes copied, and bytes in 4 KiB pages that differed.
+/// Bytes checked, bytes copied, and bytes in 4 KiB pages that differed.
 #[cfg(feature = "diagnostics")]
-static BY_PATH: Mutex<Option<HashMap<u8, (u64, u64, u64)>>> = Mutex::new(None);
+type Bytes = (u64, u64, u64);
+
+/// Per set of paths (a bit each) that asked for one copy's refresh.
+#[cfg(feature = "diagnostics")]
+static BY_PATH: Mutex<Option<HashMap<u8, Bytes>>> = Mutex::new(None);
 
 /// A refresh asked for by `paths` checked `checked` bytes and copied
 /// `copied`, of which `grain` were in 4 KiB pages that differed.
