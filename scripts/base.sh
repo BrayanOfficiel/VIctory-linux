@@ -16,7 +16,7 @@
 # compiler lacks (RWByteAddressBuffer), so Microsoft's d3dcompiler_47.dll is
 # put next to the exe: from D3DCOMPILER_47 when set, else
 # ~/.local/share/victory/d3dcompiler_47.dll (copied from a Windows install's
-# System32).
+# System32). VICTORY_BASE_SKIP leaves patches out (below).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 name="${1:?usage: scripts/base.sh klbf-lab|victory-fork|victory-7900xtx|victory-corgi|belobug|victory-drae}"
@@ -33,6 +33,22 @@ esac
 src="${XDG_CACHE_HOME:-$HOME/.cache}/victory/bases/$name-${commit:0:12}"
 shopt -s nullglob
 patches=("$ROOT/scripts/bases/$name"/*.patch)
+# VICTORY_BASE_SKIP=26-translator-batch,22-nan-scrub: a build without those
+# patches, in a folder of its own (<base>-skip-<names>), for a series that
+# sets a patch against the build without it.
+if [[ -n "${VICTORY_BASE_SKIP:-}" ]]; then
+    IFS=, read -ra skip <<<"$VICTORY_BASE_SKIP"
+    for n in "${skip[@]}"; do
+        [[ -f "$ROOT/scripts/bases/$name/$n.patch" ]] ||
+            { echo "base.sh: VICTORY_BASE_SKIP: no patch $n for $name" >&2; exit 2; }
+    done
+    kept=()
+    for patch in "${patches[@]}"; do
+        [[ " ${skip[*]} " == *" $(basename "$patch" .patch) "* ]] || kept+=("$patch")
+    done
+    patches=("${kept[@]}")
+    src="$src-skip-$(IFS=+; echo "${skip[*]}")"
+fi
 # The patches applied, by content: a changed or new one is applied again
 # over a clean checkout (the build directory stays).
 want="$(cat /dev/null "${patches[@]}" | sha256sum | cut -d' ' -f1)"
