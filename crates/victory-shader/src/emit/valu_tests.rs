@@ -2290,6 +2290,16 @@ fn relative_moves_reach_only_what_their_clamped_index_can() {
 /// number. Inline 0 and -1 masks pick src0 and src1 in every lane.
 #[test]
 fn v_cndmask_on_an_untracked_mask_tests_this_lanes_bit() {
+    // WARP cannot pin a wave size, so the test runs on hardware alone; with
+    // no hardware device (CI runners) it has nothing to run on.
+    let hardware = {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        Host::new(false).map(drop)
+    };
+    if let Err(e) = hardware {
+        eprintln!("no SM 6.6 hardware device ({e}); skipped");
+        return;
+    }
     // v_cndmask_b32_e64 v0, v1, v2, <mask> (VOP3 0x101); s3 holds the mask.
     let from_sgpr = build_valu_cs(&vop3(0x101, 0, vgpr(1), vgpr(2), sgpr(3)));
     let hw = &[("hardware", false)];
