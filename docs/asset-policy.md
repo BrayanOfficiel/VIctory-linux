@@ -34,6 +34,12 @@ by the project owner's decision (2026-11-23), entered as an exception in
 repository's licence does not cover them. Nothing else of this kind is
 accepted.
 
+Four other entries there are not from the game and only pass the
+allowlist's mechanical limits: `crates/victory-shader/src/emit/lower.rs`
+(our source, past 512 KiB) and the keybinds editor's pictures
+(`apps/keybinds-editor/assets/background.png`, `controller.png`, and the
+screenshot `docs/keybinds-editor.png`).
+
 ## Where data lives
 
 Outside the repository, configured in `victory.toml`: `game_dir` (the

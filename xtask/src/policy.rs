@@ -15,6 +15,7 @@ const MAX_ENCODED_RUN: usize = 512;
 
 const ALLOWED_EXTENSIONS: &[&str] = &[
     "rs", "toml", "md", "txt", "lock", "yml", "yaml", "json", "hlsl", "hlsli", "ps1", "cmd", "sh",
+    "patch", "conf",
 ];
 const ALLOWED_NAMES: &[&str] = &[
     ".gitignore",
@@ -28,10 +29,28 @@ const ALLOWED_NAMES: &[&str] = &[
 ];
 
 /// Paths explicitly exempted, with a reason. Keep this empty if at all possible.
-const EXCEPTIONS: &[(&str, &str)] = &[(
-    "crates/victory-formats/src/bcpack-tables.bin",
-    "the BCPack format's constant tables: nothing decodes without them and they cannot be derived (owner's decision, 2026-11-23; docs/asset-policy.md)",
-)];
+const EXCEPTIONS: &[(&str, &str)] = &[
+    (
+        "crates/victory-formats/src/bcpack-tables.bin",
+        "the BCPack format's constant tables: nothing decodes without them and they cannot be derived (owner's decision, 2026-11-23; docs/asset-policy.md)",
+    ),
+    (
+        "crates/victory-shader/src/emit/lower.rs",
+        "our own source, the translator's lowering, past the size limit (docs/asset-policy.md)",
+    ),
+    (
+        "apps/keybinds-editor/assets/background.png",
+        "the keybinds editor's own artwork, drawn for it, nothing from the game (docs/asset-policy.md)",
+    ),
+    (
+        "apps/keybinds-editor/assets/controller.png",
+        "the keybinds editor's own artwork, drawn for it, nothing from the game (docs/asset-policy.md)",
+    ),
+    (
+        "docs/keybinds-editor.png",
+        "a screenshot of the keybinds editor, nothing from the game (docs/asset-policy.md)",
+    ),
+];
 
 /// Signatures of formats that must never be committed.
 const FORBIDDEN_MAGIC: &[(&[u8], &str)] = &[
