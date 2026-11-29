@@ -444,8 +444,8 @@ mod tests {
                 };
                 assert_eq!(clamped, [65_535, 1, 1]);
             }
-            // SAFETY: as above.
             assert_eq!(
+                // SAFETY: as above.
                 unsafe { data.cast::<[u32; 3]>().read_volatile() },
                 [70_000, 1, 1],
                 "the title's copy as written"
@@ -541,8 +541,8 @@ mod tests {
         assert_eq!(read(&outs[0])[..2], [1 << 24, 4]);
         assert_eq!(read(&outs[1]), [65_535, 2, 3]);
         assert_eq!(read(&outs[2]), [65_535, 1, 1]);
-        // SAFETY: as above; the title's copy is left as it was.
         assert_eq!(
+            // SAFETY: as above; the title's copy is left as it was.
             unsafe { std::slice::from_raw_parts(words, 2) },
             [u32::MAX, 5]
         );

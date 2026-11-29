@@ -1398,8 +1398,8 @@ pub(crate) mod tests {
         assert_eq!(t.take(view, view + 2 * PAGE), [(view, view + PAGE)]);
         assert!(read(&mut file));
         drop(write);
-        // SAFETY: the bytes just read.
         assert_eq!(
+            // SAFETY: the bytes just read.
             unsafe { std::slice::from_raw_parts((view + 100) as *const u8, 13) },
             b"from the disk"
         );

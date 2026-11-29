@@ -1769,8 +1769,8 @@ pub(crate) mod tests {
         // SAFETY: bytes of our pool.
         let read = |at: usize| unsafe { ((p + at) as *const u8).read_volatile() };
         assert_eq!((read(10), read(PAGE + 10)), (0xaa, 0), "page 1 held back");
-        // SAFETY: a dword of the mapped bitmap.
         assert_eq!(
+            // SAFETY: a dword of the mapped bitmap.
             unsafe { *(memory.data as *const u32).add((base + 1) / 32) } & 1 << ((base + 1) % 32),
             0,
             "cleared"
@@ -1824,8 +1824,8 @@ pub(crate) mod tests {
             (0x11, 0x11),
             "frame N+1: title memory's bytes"
         );
-        // SAFETY: as above.
         assert_eq!(
+            // SAFETY: as above.
             unsafe { ((p + 16) as *const u8).read_volatile() },
             0x11,
             "title memory untouched"
