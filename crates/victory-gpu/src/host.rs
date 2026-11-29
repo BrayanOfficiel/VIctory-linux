@@ -1448,9 +1448,9 @@ impl Host {
                     tracing::warn!("slow list command, {ms:.1} ms: {op}");
                 }
             }
-            // SAFETY: a plain query.
             if groups.len() > 1
                 && removed_in.is_none()
+                // SAFETY: a plain query.
                 && unsafe { self.device.GetDeviceRemovedReason() }.is_err()
             {
                 removed_in = Some(i);
@@ -2485,9 +2485,9 @@ impl HostList {
     /// its uses (`crate::indirect`).
     pub(crate) fn arguments(&self, bytes: u64) -> Option<ID3D12Resource> {
         let mut arguments = self.arguments.lock().unwrap_or_else(|e| e.into_inner());
-        // SAFETY: a plain query on a live buffer.
         if let Some(b) = arguments
             .as_ref()
+            // SAFETY: a plain query on a live buffer.
             .filter(|b| unsafe { b.GetDesc() }.Width >= bytes)
         {
             return Some(b.clone());

@@ -1464,8 +1464,8 @@ mod state {
         with_state(this, |list, s| s.scissors(list, items(rects, count)));
     }
     pub(super) extern "system" fn blend_factor(this: This, factor: *const [f32; 4]) {
-        // SAFETY: the title passes four floats or null.
         with_state(this, |list, s| {
+            // SAFETY: the title passes four floats or null.
             s.blend_factor(list, unsafe { factor.as_ref() })
         });
     }
