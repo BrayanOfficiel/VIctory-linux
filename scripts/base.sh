@@ -78,5 +78,10 @@ that path, or set D3DCOMPILER_47 to a copy of it.
 EOF
     exit 1
 fi
-cp -f "$dll" "$(dirname "$exe")/d3dcompiler_47.dll"
+# Copied beside the exe and renamed into place: a game still running from
+# this folder keeps the file it loaded (cp -f would rewrite it under it).
+if ! cmp -s "$dll" "$(dirname "$exe")/d3dcompiler_47.dll"; then
+    cp "$dll" "$(dirname "$exe")/.d3dcompiler_47.dll.new"
+    mv -f "$(dirname "$exe")/.d3dcompiler_47.dll.new" "$(dirname "$exe")/d3dcompiler_47.dll"
+fi
 echo "$exe"
