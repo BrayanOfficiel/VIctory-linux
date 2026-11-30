@@ -1,0 +1,79 @@
+diff --git a/crates/victory-gpu/src/indirect.rs b/crates/victory-gpu/src/indirect.rs
+index 5fe5004..7911781 100644
+--- a/crates/victory-gpu/src/indirect.rs
++++ b/crates/victory-gpu/src/indirect.rs
+@@ -126,19 +126,22 @@ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
+         cost = g.x * g.y * g.z * 64u;
+         groups = g;
+     } else if (active) {
+-        // Mesh dispatches: the console's are one-dimensional.
+-        uint3 g = src_args.Load3(src_at);
++        // Mesh dispatches: the console's are one-dimensional, so only X is
++        // read and Y and Z are 1. The near terrain's records leave Y and Z
++        // at 0, and D3D12 runs nothing for a dispatch with a 0 in it: the
++        // ground near the player went missing from the G-buffer (sand seen
++        // through). From trustno1-coder/VIctory-NVIDIA 216bca9 (invismann).
++        uint x = src_args.Load(src_at);
+         // A record over the most a dispatch runs is a slot the title has
+         // not filled (the title leaves all ones there): empty,
+         // and not counted below either. (65,535 groups of meshlets read
+         // through the garbage beside it read past every buffer.)
+-        if (g.x > 65535u) {
+-            g = uint3(0, 0, 0);
++        if (x > 65535u) {
++            x = 0u;
+         }
+-        asked = g.x;
+-        g = uint3(min(g.x, 65535u), min(g.y, 1u), min(g.z, 1u));
+-        cost = g.x * g.y * g.z * 128u;
+-        groups = g;
++        asked = x;
++        cost = x * 128u;
++        groups = uint3(x, 1u, 1u);
+     }
+     costs[gi] = cost;
+     GroupMemoryBarrierWithGroupSync();
+@@ -2345,7 +2348,8 @@ void main(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {
+         let total = (STRIDE * RECORDS) as usize;
+         let mut src = vec![0xffu8; total];
+         for (i, groups) in filled.into_iter().enumerate() {
+-            let words = [groups, 1, 1, 0xAB00 + i as u32];
++            // Y and Z at 0, as the near terrain writes them.
++            let words = [groups, 0, 0, 0xAB00 + i as u32];
+             for (w, word) in words.into_iter().enumerate() {
+                 let at = i * STRIDE as usize + w * 4;
+                 src[at..at + 4].copy_from_slice(&word.to_le_bytes());
+@@ -2393,7 +2397,7 @@ void main(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {
+             };
+             for (i, groups) in filled.into_iter().enumerate() {
+                 let rec = &out[i * 8..i * 8 + 4];
+-                assert_eq!(rec, [groups, u32::from(groups > 0).max(1).min(1), 1, 0xAB00 + i as u32], "filled record {i}, ahead {ahead}");
++                assert_eq!(rec, [groups, 1, 1, 0xAB00 + i as u32], "filled record {i}, ahead {ahead}");
+             }
+             let charged_filled = (5 + 519) * 128;
+             // As one window ahead of its draws and one by one alike.
+diff --git a/crates/victory-gpu/src/indirect/batch.rs b/crates/victory-gpu/src/indirect/batch.rs
+index d4f192d..71ebd44 100644
+--- a/crates/victory-gpu/src/indirect/batch.rs
++++ b/crates/victory-gpu/src/indirect/batch.rs
+@@ -94,15 +94,15 @@ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
+             record[1] = g.y;
+             record[2] = g.z;
+         } else {
++            // One-dimensional on the console: only X counts, Y and Z are 1
++            // (the near terrain leaves them at 0; see indirect.rs).
+             if (record[0] > 65535u) {
+                 record[0] = 0;
+-                record[1] = 0;
+-                record[2] = 0;
+             }
+             asked = record[0];
+-            record[1] = min(record[1], 1u);
+-            record[2] = min(record[2], 1u);
+-            cost = record[0] * record[1] * record[2] * 128u;
++            record[1] = 1;
++            record[2] = 1;
++            cost = record[0] * 128u;
+         }
+         cost *= job.x >> 16;
+     }
