@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# AMD cards: corgansm's victory-corgi with its own settings.
+# AMD cards: KyleS98's VIctory-Neo.
 #
 #   ./run-amd.sh <game folder, or the title's exe> [more `victory run` options]
 #
-# The same as run.sh with VICTORY_BUILD=victory-corgi (see run.sh and
-# docs/linux-proton.md).
-export VICTORY_BUILD=victory-corgi
+# The same as run.sh with VICTORY_BUILD=victory-neo (see run.sh and
+# docs/linux-proton.md); VICTORY_BUILD=victory-corgi gives the build before.
+export VICTORY_BUILD="${VICTORY_BUILD:-victory-neo}"
 exec "$(dirname "$0")/run.sh" "$@"

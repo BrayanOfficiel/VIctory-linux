@@ -9,6 +9,7 @@
 #   scripts/base.sh victory-corgi   # corgansm/victory-corgi: NVIDIA cards
 #   scripts/base.sh belobug         # Belobug/VIctory-Belobug-AMD: AMD cards
 #   scripts/base.sh victory-drae    # Draesia/victory-drae: victory-corgi and more
+#   scripts/base.sh victory-neo     # KyleS98/VIctory-Neo: with AMD frame generation
 #
 # Each base is fetched at a fixed commit into ~/.cache/victory/bases,
 # patched with scripts/bases/<name>/*.patch (fixes for Proton) and built
@@ -19,15 +20,16 @@
 # System32). VICTORY_BASE_SKIP leaves patches out (below).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-name="${1:?usage: scripts/base.sh klbf-lab|victory-fork|victory-7900xtx|victory-corgi|belobug|victory-drae}"
+name="${1:?usage: scripts/base.sh klbf-lab|victory-fork|victory-7900xtx|victory-corgi|belobug|victory-drae|victory-neo}"
 case "$name" in
     klbf-lab) repo=https://github.com/PastiiJay/klbf-lab commit=3c2dbec66faafe6701d86090d5e7e53957f5c88c ;;
     victory-fork) repo=https://github.com/fxceless/victory-fork commit=085ee7c4c3d1dfaed41d683fa9f465a6f9dac8c3 ;;
     victory-7900xtx) repo=https://github.com/avatarmanz/VIctory-7900XTX commit=a9400a6d62ccc8309dab9a5f38a2eb730ce176aa ;;
     victory-corgi) repo=https://github.com/corgansm/victory-corgi commit=76eebd5de045053efc385cf477c174cf984cd749 ;;
     belobug) repo=https://github.com/Belobug/VIctory-Belobug-AMD commit=cd8dfc06ace7ccb91a19431e74bc2d0de2a10145 ;;
+    victory-neo) repo=https://github.com/KyleS98/VIctory-Neo commit=6eaa2f30a7e8da1d68d0c48615abf2d238268b47 ;;
     victory-drae) repo=https://github.com/Draesia/victory-drae commit=10a5bbafca2446f4235657d3fcc8fa047286cf5d ;;
-    *) echo "base.sh: unknown base $name (klbf-lab, victory-fork, victory-7900xtx, victory-corgi, belobug, victory-drae)" >&2; exit 2 ;;
+    *) echo "base.sh: unknown base $name (klbf-lab, victory-fork, victory-7900xtx, victory-corgi, belobug, victory-drae, victory-neo)" >&2; exit 2 ;;
 esac
 
 src="${XDG_CACHE_HOME:-$HOME/.cache}/victory/bases/$name-${commit:0:12}"

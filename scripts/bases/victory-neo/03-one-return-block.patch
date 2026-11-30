@@ -1,0 +1,57 @@
+diff --git a/crates/victory-shader/src/emit/lower.rs b/crates/victory-shader/src/emit/lower.rs
+index 478141b..1591794 100644
+--- a/crates/victory-shader/src/emit/lower.rs
++++ b/crates/victory-shader/src/emit/lower.rs
+@@ -429,6 +429,10 @@ struct Lower<'a> {
+     mask_data: MaskData,
+     /// The instruction being lowered may read lane masks as data.
+     mask_ok: bool,
++    /// The one block that returns: every end of the program branches to it,
++    /// so the function has a single exit as DXC emits it (dxil-spirv, under
++    /// Proton, cannot structure a loop left by both a break and a return).
++    ret: Option<usize>,
+     /// Ballots of masks read as data, by low dword: (low, high).
+     ballots: HashMap<Value, (V, V)>,
+     /// Masks whose ballot is being built: a mask whose lane bit needs its
+@@ -2599,6 +2603,7 @@ impl<'a> Lower<'a> {
+                 _ => MaskData::None,
+             },
+             mask_ok: false,
++            ret: None,
+             ballots: HashMap::new(),
+             balloting: HashSet::new(),
+             def_block: p
+@@ -14929,7 +14934,7 @@ impl<'a> Lower<'a> {
+                     self.s
+                         .op(self.cur, "discard", Attr::NoUnwind, self.s.t.void, 82, &[t]);
+                 }
+-                Term::Ret
++                Term::Br(self.ret_block())
+             }
+             LaneExit::Indirect => return Err(unsupported(offset, "an indirect jump")),
+         };
+@@ -15001,11 +15006,23 @@ impl<'a> Lower<'a> {
+             self.s
+                 .op(a, "discard", Attr::NoUnwind, self.s.t.void, 82, &[t]);
+         }
+-        self.s.m.terminate(a, Term::Ret);
++        let r = self.ret_block();
++        self.s.m.terminate(a, Term::Br(r));
+         self.abort = Some(a);
+         a
+     }
+ 
++    /// The function's single returning block (see `ret`).
++    fn ret_block(&mut self) -> usize {
++        if let Some(r) = self.ret {
++            return r;
++        }
++        let r = self.s.m.new_block();
++        self.s.m.terminate(r, Term::Ret);
++        self.ret = Some(r);
++        r
++    }
++
+     /// The DXIL block a branch from IR block `from` to `to` goes to.
+     fn edge(&mut self, from: usize, to: usize) -> usize {
+         let target = self.block[to].expect("reachable");

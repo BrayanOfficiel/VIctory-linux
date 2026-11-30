@@ -27,19 +27,28 @@ scripts/proton-viewtree.sh   # once: a faster Wine server (docs/linux-proton.md)
 ./run.sh /path/to/game
 ```
 
+With victory-neo the title is started with its own `play` command:
+Series S mode, FSR quality and one frame made in between by AMD FSR 3
+(`VICTORY_FRAMEGEN=0`: none), on Radeon and GeForce alike. Its options can
+follow the game's path (`--keys pc --native-mouse` for keyboard and mouse,
+`--dlss quality` on an RTX card). Every other setting below is
+victory-corgi's. Measured on an RX 6950 XT at 720p, without frame
+generation, one run each: victory-neo 20.2 frames a second standing and 14.8
+walking.
+
 By card, with the same arguments:
 
 | Launcher | Build |
 |---|---|
-| `./run-amd.sh` | corgansm's victory-corgi |
-| `./run-nvidia.sh` | corgansm's victory-corgi |
+| `./run-amd.sh` | KyleS98's VIctory-Neo |
+| `./run-nvidia.sh` | KyleS98's VIctory-Neo |
 | `./run-nvidia-alt.sh` | avatarmanz's VIctory-7900XTX with VIctory-NVIDIA's settings |
 
 `run.sh` takes the folder holding the title's executable, or the executable
-itself. It picks the build from the graphics card (victory-corgi on AMD and
+itself. It picks the build from the graphics card (victory-neo on AMD and
 NVIDIA cards, this checkout's elsewhere), or the one `VICTORY_BUILD` names
-(`victory-corgi`, `victory-7900xtx`, `nvidia-alt`, `victory-fork`,
-`klbf-lab`, `victory`). The first run builds it (cargo-xwin then downloads
+(`victory-neo`, `victory-corgi`, `victory-7900xtx`, `nvidia-alt`,
+`victory-fork`, `klbf-lab`, `victory`). The first run builds it (cargo-xwin then downloads
 the MSVC runtime and the Windows SDK, and accepts their licence). Wine runs
 in a prefix of its own, `~/.local/share/victory/proton`, made on first use.
 Key presses can be scripted for unattended runs (`VICTORY_KEYS`, see
@@ -122,7 +131,7 @@ is victory-corgi's own.
 
 | Variable | AMD | NVIDIA | What it does, and what was measured |
 |---|---|---|---|
-| `VICTORY_BUILD` | victory-corgi | victory-corgi | The build: `victory-corgi`, `victory-7900xtx`, `nvidia-alt`, `victory-drae`, `belobug`, `victory-fork`, `klbf-lab`, `victory` (this checkout). |
+| `VICTORY_BUILD` | victory-neo | victory-neo | The build: `victory-neo`, `victory-corgi`, `victory-7900xtx`, `nvidia-alt`, `victory-drae`, `belobug`, `victory-fork`, `klbf-lab`, `victory` (this checkout). |
 | `VICTORY_PROFILE` | highram | nvidia | The set of settings below. `highram` on an RTX 5060 Ti lost the device at once. |
 | `VKD3D_CONFIG=no_descriptor_heap` | set | not set | vkd3d-proton without `VK_EXT_descriptor_heap`. On RADV the heap gave faces two to three times too strong expressions, black clothes and flickering trees, and without it they are right. `VICTORY_DESCRIPTOR_HEAP=1` keeps the heap. On NVIDIA it makes every shader build again (not measured further). |
 | `VICTORY_DRIVER=amdvlk` | not set | | AMD's Vulkan driver instead of RADV, after `scripts/amdvlk.sh`. Slower here. |

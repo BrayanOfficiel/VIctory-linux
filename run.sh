@@ -51,12 +51,12 @@ gpu_vendor() {
 build="${VICTORY_BUILD:-}"
 if [[ -z "$build" ]]; then
     case "$(gpu_vendor)" in
-        amd) build=victory-corgi ;;
-        nvidia) build=victory-corgi ;;
+        amd) build=victory-neo ;;
+        nvidia) build=victory-neo ;;
         *) build=victory ;;
     esac
 fi
-echo "run.sh: VIctory build: $build (VICTORY_BUILD=victory, victory-7900xtx, victory-corgi, victory-drae, belobug, nvidia-alt, klbf-lab or victory-fork)" >&2
+echo "run.sh: VIctory build: $build (VICTORY_BUILD=victory, victory-7900xtx, victory-corgi, victory-drae, victory-neo, belobug, nvidia-alt, klbf-lab or victory-fork)" >&2
 
 # A variable's value unless it is set already.
 default() {
@@ -160,6 +160,10 @@ case "$build" in
     victory-fork)
         exe="$("$ROOT/scripts/base.sh" victory-fork)"
         ;;
+    victory-neo)
+        # KyleS98's VIctory-Neo: started with its own `play` command (below).
+        exe="$("$ROOT/scripts/base.sh" victory-neo)"
+        ;;
     *)
         echo "run.sh: unknown VICTORY_BUILD $build" >&2
         exit 2
@@ -218,7 +222,7 @@ fi
 # white under Proton). In the prologue's cell a frame took 220 to 270 ms
 # instead of 290 to 380 in Series X mode (this checkout, RX 6950 XT).
 console=()
-if [[ "$build" == victory || "$build" == klbf-lab || "$build" == victory-corgi || "$build" == victory-drae || "$build" == belobug ]]; then
+if [[ "$build" == victory || "$build" == klbf-lab || "$build" == victory-corgi || "$build" == victory-drae || "$build" == belobug || "$build" == victory-neo ]]; then
     ffx="${XDG_DATA_HOME:-$HOME/.local/share}/victory/fidelityfx"
     sdk="https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/raw/v2.4.0/Kits/FidelityFX/signedbin"
     # The SDK 2.4.0 files' SHA-256: a download is kept only if it matches.
@@ -226,6 +230,10 @@ if [[ "$build" == victory || "$build" == klbf-lab || "$build" == victory-corgi |
         [amd_fidelityfx_loader_dx12.dll]=e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb
         [amd_fidelityfx_upscaler_dx12.dll]=aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace
     )
+    if [[ "$build" == victory-neo ]]; then
+        # AMD's frame generation (FSR 3), for a Radeon alone: no DLSS needed.
+        sums[amd_fidelityfx_framegeneration_dx12.dll]=e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6
+    fi
     matches() {
         echo "${sums[$1]}  $2" | sha256sum --quiet -c - >/dev/null 2>&1
     }
@@ -265,5 +273,20 @@ fi
 # says nothing. Edit it while the title runs; changes land within a second.
 if [[ -z "${VICTORY_KEYBINDS:-}" && -f "$ROOT/keybinds.conf" ]]; then
     export VICTORY_KEYBINDS="$ROOT/keybinds.conf"
+fi
+if [[ "$build" == victory-neo ]]; then
+    # Its `play` takes its settings as options and `--set NAME=value`: the
+    # VICTORY_* in the environment are cleared, but for paths. Ours first;
+    # an option given on the command line takes its place.
+    has() { [[ " ${*:2} " == *" $1 "* ]]; }
+    options=()
+    has --series-s "$@" || has --series-x "$@" || options+=(--series-s)
+    if ! has --dlss "$@" && ! has --fsr "$@"; then
+        options+=(--fsr quality)
+        # VICTORY_FRAMEGEN: frames shown per drawn one, made by AMD FSR 3 (2; 0: none).
+        has --framegen "$@" || [[ "${VICTORY_FRAMEGEN:-2}" == 0 ]] || options+=(--framegen "${VICTORY_FRAMEGEN:-2}")
+    fi
+    has --fps "$@" || options+=(--fps 60)
+    VICTORY_EXE="$exe" exec "$ROOT/scripts/proton-run.sh" play "Z:$(realpath "$title")" "${options[@]}" "$@" --set VICTORY_NO_WATCHDOG=1
 fi
 VICTORY_EXE="$exe" exec "$ROOT/scripts/proton-run.sh" run "$title" --execute "${console[@]}" "$@"
