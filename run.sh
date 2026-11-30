@@ -140,6 +140,15 @@ case "$build" in
         # the next start (the file outlives the run); VICTORY_LIVE_FILE= off.
         if [[ "$build" == victory-corgi ]]; then
             default VICTORY_LIVE_FILE "${XDG_DATA_HOME:-$HOME/.local/share}/victory/live-settings.txt"
+            # The scale set in the F8 menu outlives the run and goes before
+            # the profile's: at 0.75 the title ran out of its own memory as
+            # it started (int3 at +0x2219650, three runs out of three).
+            if [[ -f "$VICTORY_LIVE_FILE" ]]; then
+                scale="$(sed -n 's/^VICTORY_RENDER_SCALE=//p' "$VICTORY_LIVE_FILE" | tail -1)"
+                if [[ -n "$scale" ]] && awk -v s="$scale" 'BEGIN { exit !(s > 0.7) }'; then
+                    echo "run.sh: the F8 menu left a render scale of $scale in $VICTORY_LIVE_FILE: above 0.7 the game may stop as it starts. To go back: mv '$VICTORY_LIVE_FILE' '$VICTORY_LIVE_FILE.old'" >&2
+                fi
+            fi
         fi
         ;;
     victory-fork)
