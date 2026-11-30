@@ -146,7 +146,13 @@ case "$build" in
             if [[ -f "$VICTORY_LIVE_FILE" ]]; then
                 scale="$(sed -n 's/^VICTORY_RENDER_SCALE=//p' "$VICTORY_LIVE_FILE" | tail -1)"
                 if [[ -n "$scale" ]] && awk -v s="$scale" 'BEGIN { exit !(s > 0.7) }'; then
-                    echo "run.sh: the F8 menu left a render scale of $scale in $VICTORY_LIVE_FILE: above 0.7 the game may stop as it starts. To go back: mv '$VICTORY_LIVE_FILE' '$VICTORY_LIVE_FILE.old'" >&2
+                    if [[ "$profile" == nvidia ]]; then
+                        cp "$VICTORY_LIVE_FILE" "$VICTORY_LIVE_FILE.old"
+                        sed -i 's/^VICTORY_RENDER_SCALE=.*/VICTORY_RENDER_SCALE=0.5/' "$VICTORY_LIVE_FILE"
+                        echo "run.sh: the F8 menu had left a render scale of $scale: above 0.7 the game stops as it starts, so it is 0.5 now (the file as it was: $VICTORY_LIVE_FILE.old)" >&2
+                    else
+                        echo "run.sh: the F8 menu left a render scale of $scale in $VICTORY_LIVE_FILE: above 0.7 the game may stop as it starts. To go back: mv '$VICTORY_LIVE_FILE' '$VICTORY_LIVE_FILE.old'" >&2
+                    fi
                 fi
             fi
         fi
