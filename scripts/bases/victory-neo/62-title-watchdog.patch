@@ -1,0 +1,151 @@
+diff --git a/crates/victory-loader/src/lib.rs b/crates/victory-loader/src/lib.rs
+index cc22015..4787b40 100644
+--- a/crates/victory-loader/src/lib.rs
++++ b/crates/victory-loader/src/lib.rs
+@@ -38,6 +38,7 @@ mod stacks;
+ mod threads;
+ #[cfg(windows)]
+ mod thunks;
++pub mod title_watchdog;
+ #[cfg(windows)]
+ mod tls;
+ #[cfg(windows)]
+diff --git a/crates/victory-loader/src/title_watchdog.rs b/crates/victory-loader/src/title_watchdog.rs
+new file mode 100644
+index 0000000..8501ba8
+--- /dev/null
++++ b/crates/victory-loader/src/title_watchdog.rs
+@@ -0,0 +1,118 @@
++//! The title's own watchdog (`VICTORY_NO_WATCHDOG=1`, off without it).
++//!
++//! A thread of the title's (game_scarlett_master.exe 1.0.2.1) ends the process
++//! on purpose when its main thread has not advanced for about 30 one-second
++//! ticks: the handler it calls writes to address 0 (+0x23cf683), and a fallback
++//! after the call does the same. A first run builds its pipelines with nothing
++//! kept yet, and a frame of it can last that long on a slow card or processor:
++//! the game then closed (access violation, write to 0, at +0x23cf683) though
++//! nothing was wrong.
++//!
++//! Two places in its code are changed at load. Each one's bytes are compared
++//! first, by their length and BLAKE3 hash (no bytes of the title are kept
++//! here); a place whose bytes differ is left alone and said so (another build
++//! of the title).
++//!
++//! The two places are victory-corgi's (`hooks.rs`), from ScarlettPort.
++
++/// A place to change: its offset in the image, the BLAKE3 hash (hex) of the
++/// bytes there, and what goes over them (the same length).
++pub struct Site {
++    pub at: usize,
++    pub hash: &'static str,
++    pub code: &'static [u8],
++}
++
++pub const SITES: [Site; 2] = [
++    // The load of the handler's pointer: becomes a jump over the call and the
++    // fallback, to where the loop goes on (+0x2215c41), then NOPs.
++    Site {
++        at: 0x2215c27,
++        hash: "b5f8ff01057187f3c6a7dd43d05979388922a3f442a35c906c382129ddc485e5",
++        code: &[0xEB, 0x18, 0x90, 0x90, 0x90, 0x90, 0x90],
++    },
++    // The handler's write to 0, if something else calls it: an 11-byte NOP.
++    Site {
++        at: 0x23cf683,
++        hash: "9be95627278fa882245737eb5e21c995db528e2c976daec6c622c6d6d0ad7705",
++        code: &[0x66, 0x66, 0x2E, 0x0F, 0x1F, 0x84, 0, 0, 0, 0, 0],
++    },
++];
++
++/// Whether `VICTORY_NO_WATCHDOG` (its value, if set) asks for the change.
++pub fn asked(value: Option<&str>) -> bool {
++    value.is_some_and(|v| !matches!(v.trim(), "" | "0"))
++}
++
++/// Whether `there`, the image's bytes from `site.at`, are the ones expected.
++pub fn matches(site: &Site, there: &[u8]) -> bool {
++    there.get(..site.code.len()).is_some_and(|bytes| blake3::hash(bytes).to_hex().as_str() == site.hash)
++}
++
++/// Changes each of [`SITES`] whose bytes are the ones expected, in the image of
++/// `size` bytes at `base`. Returns how many were changed.
++///
++/// # Safety
++/// The image stays mapped and no thread runs its code yet.
++#[cfg(windows)]
++pub unsafe fn disarm(base: usize, size: usize) -> usize {
++    use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
++    use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, VirtualProtect};
++    use windows_sys::Win32::System::Threading::GetCurrentProcess;
++    let change = |site: &Site| {
++        let len = site.code.len();
++        if site.at + len > size {
++            return false;
++        }
++        let at = base + site.at;
++        // SAFETY: inside the mapped image (checked above).
++        if !matches(site, unsafe { std::slice::from_raw_parts(at as *const u8, len) }) {
++            return false;
++        }
++        let mut old = 0;
++        // SAFETY: the bytes just compared, made writable for this and put
++        // back; nothing runs them yet.
++        unsafe {
++            if VirtualProtect(at as *const _, len, PAGE_EXECUTE_READWRITE, &mut old) == 0 {
++                return false;
++            }
++            std::ptr::copy_nonoverlapping(site.code.as_ptr(), at as *mut u8, len);
++            VirtualProtect(at as *const _, len, old, &mut old);
++            FlushInstructionCache(GetCurrentProcess(), at as *const _, len);
++        }
++        true
++    };
++    let changed = SITES.iter().filter(|site| change(site)).count();
++    tracing::info!("title's watchdog: {changed} of {} places changed (VICTORY_NO_WATCHDOG)", SITES.len());
++    changed
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn only_a_value_other_than_0_asks_for_it() {
++        assert!(asked(Some("1")));
++        assert!(!asked(Some("0")));
++        assert!(!asked(Some(" ")));
++        assert!(!asked(None));
++    }
++
++    #[test]
++    fn the_jump_lands_where_the_loop_goes_on() {
++        let site = &SITES[0];
++        assert_eq!(site.code[0], 0xEB);
++        assert_eq!(site.at + 2 + usize::from(site.code[1]), 0x2215c41);
++    }
++
++    #[test]
++    fn bytes_that_differ_are_left_alone() {
++        for site in &SITES {
++            assert_eq!(site.hash.len(), 64);
++            // Not the title's bytes: the replacement itself, and too few.
++            assert!(!matches(site, site.code));
++            assert!(!matches(site, &[]));
++        }
++    }
++}
+diff --git a/crates/victory-loader/src/windows.rs b/crates/victory-loader/src/windows.rs
+index c2edac9..761c206 100644
+--- a/crates/victory-loader/src/windows.rs
++++ b/crates/victory-loader/src/windows.rs
+@@ -84,6 +84,10 @@ pub fn load(prepared: &PreparedImage, dir: &Path) -> Result<LoadedImage> {
+     if !loaded.info.is_dll() {
+         // SAFETY: just mapped, and no title code has run.
+         unsafe { crate::tls::redirect(loaded.base(), &loaded.info) }?;
++        if crate::title_watchdog::asked(std::env::var("VICTORY_NO_WATCHDOG").ok().as_deref()) {
++            // SAFETY: as above.
++            unsafe { crate::title_watchdog::disarm(loaded.base(), loaded.info.size_of_image as usize) };
++        }
+     }
+     tracing::info!(
+         base = format_args!("{:#x}", loaded.base()),
