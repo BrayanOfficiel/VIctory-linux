@@ -27,7 +27,7 @@ case "$name" in
     victory-7900xtx) repo=https://github.com/avatarmanz/VIctory-7900XTX commit=a9400a6d62ccc8309dab9a5f38a2eb730ce176aa ;;
     victory-corgi) repo=https://github.com/corgansm/victory-corgi commit=76eebd5de045053efc385cf477c174cf984cd749 ;;
     belobug) repo=https://github.com/Belobug/VIctory-Belobug-AMD commit=cd8dfc06ace7ccb91a19431e74bc2d0de2a10145 ;;
-    victory-neo) repo=https://github.com/KyleS98/VIctory-Neo commit=6eaa2f30a7e8da1d68d0c48615abf2d238268b47 ;;
+    victory-neo) repo=https://github.com/KyleS98/VIctory-Neo commit=c85b5fd2730b420c361b5bb37e790ef454697a91 ;;
     victory-drae) repo=https://github.com/Draesia/victory-drae commit=10a5bbafca2446f4235657d3fcc8fa047286cf5d ;;
     *) echo "base.sh: unknown base $name (klbf-lab, victory-fork, victory-7900xtx, victory-corgi, belobug, victory-drae, victory-neo)" >&2; exit 2 ;;
 esac
