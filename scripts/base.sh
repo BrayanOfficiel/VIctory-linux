@@ -96,6 +96,22 @@ that path, or set D3DCOMPILER_47 to a copy of it.
 EOF
     exit 1
 fi
+# A 6.x one (Windows 8.1's, shipped by Firefox and winetricks, or Wine's own)
+# knows no shader model 5.1: the indirect-argument clamp is not built and every
+# indirect draw is dropped, a black world. Windows 10's (10.0.x) is needed.
+# Without strings (binutils) the version is not read and the check is skipped.
+if command -v strings >/dev/null; then
+    version="$(strings -el "$dll" | grep -A1 -m1 '^FileVersion$' | tail -n1)"
+    if [[ "$version" == 6.* && "${VICTORY_OLD_D3DCOMPILER:-0}" != 1 ]]; then
+        cat >&2 <<EOF
+base.sh: $dll is d3dcompiler_47 $version, which cannot compile cs_5_1: indirect
+draws would be dropped and the world stay black. Copy Windows 10's or 11's
+(FileVersion 10.0.x, from C:\\Windows\\System32\\d3dcompiler_47.dll) to that
+path, or set D3DCOMPILER_47 to one. VICTORY_OLD_D3DCOMPILER=1 goes on anyway.
+EOF
+        exit 1
+    fi
+fi
 # Copied beside the exe and renamed into place: a game still running from
 # this folder keeps the file it loaded (cp -f would rewrite it under it).
 if ! cmp -s "$dll" "$(dirname "$exe")/d3dcompiler_47.dll"; then

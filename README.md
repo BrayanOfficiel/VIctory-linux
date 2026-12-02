@@ -17,7 +17,11 @@ Requirements:
 - `rustup` and [`cargo-xwin`](https://github.com/rust-cross/cargo-xwin).
 - On AMD and NVIDIA cards, Microsoft's `d3dcompiler_47.dll`, copied from a
   Windows install's `System32` to `~/.local/share/victory/d3dcompiler_47.dll`
-  (the builds `run.sh` picks for them need it, see below).
+  (the builds `run.sh` picks for them need it, see below). It must be Windows
+  10's or 11's, FileVersion 10.0.x: the 6.3.9600 one that Firefox and
+  winetricks ship cannot compile shader model 5.1, and the world stays black.
+  `scripts/base.sh` refuses it. To read the version:
+  `strings -el ~/.local/share/victory/d3dcompiler_47.dll | grep -A1 -m1 '^FileVersion$'`
 - A copy of the game you own. This repository holds no game files.
 
 ```sh
