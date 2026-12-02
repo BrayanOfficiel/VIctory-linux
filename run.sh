@@ -287,6 +287,6 @@ if [[ "$build" == victory-neo ]]; then
         has --framegen "$@" || [[ "${VICTORY_FRAMEGEN:-2}" == 0 ]] || options+=(--framegen "${VICTORY_FRAMEGEN:-2}")
     fi
     has --fps "$@" || options+=(--fps 60)
-    VICTORY_EXE="$exe" exec "$ROOT/scripts/proton-run.sh" play "Z:$(realpath "$title")" "${options[@]}" "$@" --set VICTORY_NO_WATCHDOG=1
+    VICTORY_EXE="$exe" exec "$ROOT/scripts/proton-run.sh" play "Z:$(realpath "$title")" "${options[@]}" "$@"
 fi
 VICTORY_EXE="$exe" exec "$ROOT/scripts/proton-run.sh" run "$title" --execute "${console[@]}" "$@"
