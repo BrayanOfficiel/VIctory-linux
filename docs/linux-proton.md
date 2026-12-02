@@ -170,10 +170,12 @@ DLSS frame generation), and it starts it again from the F1 menu (PRELOAD
 SHADERS among others). Under Proton the first does nothing, and the others
 end the game without starting it again.
 
-- DLSS files: the release v2.14.16 of NVIDIA's Streamline
-  (github.com/NVIDIA-RTX/Streamline), whose `bin/x64` DLLs go into
-  `~/.local/share/victory/proton/pfx/drive_c/users/steamuser/AppData/Local/victory/nvidia-sdk/Streamline/bin/x64`.
-  Neo checks NVIDIA's signatures on them at start.
+- DLSS files: `run.sh` fetches them when `--dlss` follows the game's path
+  (or with `VICTORY_GET_DLSS=1`), from the release v2.14.16 of NVIDIA's
+  Streamline (github.com/NVIDIA-RTX/Streamline), the one Neo's PowerShell
+  script takes. The `bin/x64` DLLs Neo uses go into
+  `~/.local/share/victory/proton/pfx/drive_c/users/steamuser/AppData/Local/victory/nvidia-sdk/Streamline/bin/x64`,
+  and Neo checks NVIDIA's signatures on them at start.
 - Restarts: start the game again by hand.
 - Preload: `--preload` after the game's path, or `VICTORY_PRELOAD=1` in the
   environment. Neo reads it before `play` clears the `VICTORY_*` variables,

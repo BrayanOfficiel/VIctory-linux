@@ -287,6 +287,44 @@ if [[ "$build" == victory-neo ]]; then
         has --framegen "$@" || [[ "${VICTORY_FRAMEGEN:-2}" == 0 ]] || options+=(--framegen "${VICTORY_FRAMEGEN:-2}")
     fi
     has --fps "$@" || options+=(--fps 60)
+    # NVIDIA's DLSS files: Neo fetches them with PowerShell (`victory
+    # get-dlss`), which Proton lacks. The same Streamline release
+    # (scripts/get-nvidia-sdks.ps1 in Neo) goes into the folder Neo looks in;
+    # Neo checks NVIDIA's signatures on them. With --dlss or VICTORY_GET_DLSS=1.
+    if has --dlss "$@" || [[ "${VICTORY_GET_DLSS:-0}" == 1 ]]; then
+        prefix="${PREFIX:-${XDG_DATA_HOME:-$HOME/.local/share}/victory/proton}"
+        sl="$prefix/pfx/drive_c/users/steamuser/AppData/Local/victory/nvidia-sdk/Streamline"
+        if [[ ! -f "$sl/bin/x64/sl.interposer.dll" ]]; then
+            tag=v2.14.16
+            echo "run.sh: fetching NVIDIA Streamline $tag (DLSS, NVIDIA's licences) into $sl" >&2
+            tmp="$(mktemp -d)"
+            if curl -fL --retry 3 --progress-bar -o "$tmp/sl.zip" \
+                "https://github.com/NVIDIA-RTX/Streamline/releases/download/$tag/streamline-sdk-$tag.zip"; then
+                mkdir -p "$sl/bin/x64"
+                python3 -I - "$tmp/sl.zip" "$sl" <<'PY'
+import os, sys, zipfile
+want = {"sl.interposer.dll", "sl.common.dll", "sl.dlss.dll", "sl.dlss_g.dll",
+        "sl.reflex.dll", "sl.pcl.dll", "nvngx_dlss.dll", "nvngx_dlssg.dll"}
+with zipfile.ZipFile(sys.argv[1]) as z:
+    for n in z.namelist():
+        base = os.path.basename(n)
+        if "development" in n:
+            continue
+        if base in want and n.endswith("bin/x64/" + base):
+            to = os.path.join(sys.argv[2], "bin", "x64", base)
+        elif n.count("/") <= 1 and base == "license.txt":
+            to = os.path.join(sys.argv[2], base)
+        else:
+            continue
+        with z.open(n) as src, open(to, "wb") as dst:
+            dst.write(src.read())
+PY
+            fi
+            rm -rf "$tmp"
+            [[ -f "$sl/bin/x64/sl.interposer.dll" ]] ||
+                echo "run.sh: Streamline did not arrive: Neo runs without DLSS" >&2
+        fi
+    fi
     VICTORY_EXE="$exe" exec "$ROOT/scripts/proton-run.sh" play "Z:$(realpath "$title")" "${options[@]}" "$@"
 fi
 VICTORY_EXE="$exe" exec "$ROOT/scripts/proton-run.sh" run "$title" --execute "${console[@]}" "$@"

@@ -35,9 +35,9 @@ With victory-neo the title is started with its own `play` command:
 Series S mode, FSR quality and one frame made in between by AMD FSR 3
 (`VICTORY_FRAMEGEN=0`: none), on Radeon and GeForce alike. Its options can
 follow the game's path (`--keys pc --native-mouse` for keyboard and mouse).
-DLSS is not tried here: Neo fetches NVIDIA's files with PowerShell, which
-Proton lacks. A user's way to place them by hand, reported working on an RTX
-4070 Laptop, is in docs/linux-proton.md. Every other setting below is
+DLSS is not tried here. Neo fetches NVIDIA's files with PowerShell, which
+Proton lacks, so `run.sh` fetches them when `--dlss` is given. A user reports
+DLSS working that way on an RTX 4070 Laptop (docs/linux-proton.md). Every other setting below is
 victory-corgi's. Measured on an RX 6950 XT at 720p, without frame
 generation, one run each: victory-neo 20.2 frames a second standing and 14.8
 walking.
