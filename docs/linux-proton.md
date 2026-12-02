@@ -157,6 +157,33 @@ mouths still. Both scripts add `gewave32,pswave32,cswave32` to
 klbf-lab, which splits its own ballots for waves of 64 and draws wrong in
 waves of 32.
 
+### DLSS with VIctory-Neo
+
+Not tried here. What follows was reported by a user on an RTX 4070 Laptop
+(8 GB, NVIDIA driver 620.73.04, Bazzite), with `run-nvidia.sh` and the
+Proton made by `scripts/proton-viewtree.sh`.
+
+VIctory-Neo does three things with Windows PowerShell, which Proton does not
+have: it fetches NVIDIA's DLSS files (`victory get-dlss`), it starts the game
+again after the warm-up start (the first start of a new `victory.exe` with
+DLSS frame generation), and it starts it again from the F1 menu (PRELOAD
+SHADERS among others). Under Proton the first does nothing, and the others
+end the game without starting it again.
+
+- DLSS files: the release v2.14.16 of NVIDIA's Streamline
+  (github.com/NVIDIA-RTX/Streamline), whose `bin/x64` DLLs go into
+  `~/.local/share/victory/proton/pfx/drive_c/users/steamuser/AppData/Local/victory/nvidia-sdk/Streamline/bin/x64`.
+  Neo checks NVIDIA's signatures on them at start.
+- Restarts: start the game again by hand.
+- Preload: `--preload` after the game's path, or `VICTORY_PRELOAD=1` in the
+  environment. Neo reads it before `play` clears the `VICTORY_*` variables,
+  so `--set VICTORY_PRELOAD=1` does not start a preload. The user's preload
+  made 83,553 pipelines in about 45 minutes.
+
+The user's figures, Series S mode: 23 frames a second rendered and 45 shown
+with `--dlss performance --framegen 2 --fg-type fsr`, against 17 and 33 with
+`run.sh`'s default (`--fsr quality --framegen 2`).
+
 ### vkd3d-proton master
 
 The dxil-spirv (vkd3d-proton's DXIL to SPIR-V translation) of Proton
