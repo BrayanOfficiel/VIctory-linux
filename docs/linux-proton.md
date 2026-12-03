@@ -168,7 +168,7 @@ have: it fetches NVIDIA's DLSS files (`victory get-dlss`), it starts the game
 again after the warm-up start (the first start of a new `victory.exe` with
 DLSS frame generation), and it starts it again from the F1 menu (PRELOAD
 SHADERS among others). Under Proton the first does nothing, and the others
-end the game without starting it again.
+end the game without starting it again. `run.sh` does both in its place.
 
 - DLSS files: `run.sh` fetches them when `--dlss` follows the game's path
   (or with `VICTORY_GET_DLSS=1`), from the release v2.14.16 of NVIDIA's
@@ -176,7 +176,9 @@ end the game without starting it again.
   script takes. The `bin/x64` DLLs Neo uses go into
   `~/.local/share/victory/proton/pfx/drive_c/users/steamuser/AppData/Local/victory/nvidia-sdk/Streamline/bin/x64`,
   and Neo checks NVIDIA's signatures on them at start.
-- Restarts: start the game again by hand.
+- Restarts: `run.sh` reads the game's output and, at its line "settings
+  menu: restarting", starts it again with the same options, and with
+  `VICTORY_PRELOAD=1` when the line asks for the preload.
 - Preload: `--preload` after the game's path, or `VICTORY_PRELOAD=1` in the
   environment. Neo reads it before `play` clears the `VICTORY_*` variables,
   so `--set VICTORY_PRELOAD=1` does not start a preload. The user's preload

@@ -325,6 +325,29 @@ PY
                 echo "run.sh: Streamline did not arrive: Neo runs without DLSS" >&2
         fi
     fi
-    VICTORY_EXE="$exe" exec "$ROOT/scripts/proton-run.sh" play "Z:$(realpath "$title")" "${options[@]}" "$@"
+    # Neo starts itself again through PowerShell (after the warm-up start of
+    # a new victory.exe with DLSS frame generation, and from the F1 menu,
+    # PRELOAD SHADERS among others), which Proton lacks: the game logs
+    # "settings menu: restarting" and ends. It is started again here, with
+    # VICTORY_PRELOAD=1 when it asked for the preload (read by Neo before
+    # `play` clears the VICTORY_* variables).
+    out="$(mktemp -t victory-neo.XXXXXX)"
+    trap 'rm -f "$out"' EXIT
+    while :; do
+        set +e
+        # The log goes on to the terminal and only its restart lines are kept
+        # (it is in colour: its codes sit between "preload" and "=true").
+        {
+            VICTORY_EXE="$exe" "$ROOT/scripts/proton-run.sh" play "Z:$(realpath "$title")" "${options[@]}" "$@" 2>&1 |
+                tee >(cat >&3) | sed 's/\x1b\[[0-9;]*m//g' | grep -a 'settings menu: restarting' >"$out"
+            code=${PIPESTATUS[0]}
+        } 3>&1
+        set -e
+        restart="$(tail -n 1 "$out")"
+        [[ -n "$restart" ]] || exit "$code"
+        if [[ "$restart" == *"preload=true"* ]]; then export VICTORY_PRELOAD=1; else unset VICTORY_PRELOAD; fi
+        echo "run.sh: VIctory-Neo asked to start again (its PowerShell restart does nothing under Proton): starting it again" >&2
+        sleep 3
+    done
 fi
 VICTORY_EXE="$exe" exec "$ROOT/scripts/proton-run.sh" run "$title" --execute "${console[@]}" "$@"
