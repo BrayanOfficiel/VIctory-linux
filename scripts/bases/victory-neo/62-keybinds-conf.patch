@@ -1,0 +1,621 @@
+--- a/crates/victory-hle/src/modules/gameinput.rs
++++ b/crates/victory-hle/src/modules/gameinput.rs
+@@ -15,7 +15,7 @@
+ use std::ops::Deref;
+ use std::ptr::NonNull;
+ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+-use std::sync::{Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
++use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
+ use std::thread::ThreadId;
+ use std::time::{Duration, Instant};
+ 
+@@ -275,12 +275,16 @@
+     fn rumble(&mut self, slot: usize, low: u16, high: u16);
+ }
+ 
+-/// What a key of the stand-in pad is, where a start says so.
++/// What a key of the stand-in pad is, where a start says so. A bit of zero
++/// is the word `keybinds.conf` gives a key it has moved elsewhere: the key
++/// presses nothing of its own any more.
+ #[derive(Clone, Copy, Debug, PartialEq)]
+ enum PadKey {
+     Button(u32),
+     LeftTrigger,
+     RightTrigger,
++    /// A key that bends a stick one way, where the conf names the direction.
++    Axis(PadControl),
+ }
+ 
+ /// `VICTORY_PAD_KEYS=pc`: the keyboard as third-person games on a PC have
+@@ -364,7 +368,7 @@
+     keys
+ }
+ 
+-fn pad_keys() -> &'static [(u8, PadKey)] {
++fn env_pad_keys() -> &'static [(u8, PadKey)] {
+     static KEYS: LazyLock<Vec<(u8, PadKey)>> = LazyLock::new(|| {
+         let keys = parse_pad_keys(&std::env::var("VICTORY_PAD_KEYS").unwrap_or_default());
+         if !keys.is_empty() {
+@@ -375,6 +379,430 @@
+     &KEYS
+ }
+ 
++// ---------------------------------------------------------------------------
++// keybinds.conf: the stand-in pad told by action instead of by key. The file
++// the keybinds editor writes (`VICTORY_KEYBINDS`, or `keybinds.conf` beside
++// the executable); its word lands on the same table [`parse_pad_keys`] builds,
++// so the stand-in pad and the prompts' key caps follow it without a restart.
++// ---------------------------------------------------------------------------
++
++/// The key a conf line names, case apart: a letter or digit by where it sits
++/// (as [`parse_pad_keys`] reads them), the named keys the example lists,
++/// `F1` to `F12`, a `0x` virtual key, and a mouse button as its own Windows
++/// virtual key 0x01 to 0x06. `None` for a name nothing answers to.
++fn key_vk(name: &str) -> Option<u8> {
++    let lower = name.trim().to_ascii_lowercase();
++    if lower.len() == 1 && lower.as_bytes()[0].is_ascii_alphanumeric() {
++        return Some(lower.as_bytes()[0].to_ascii_uppercase());
++    }
++    if let Some(rest) = lower.strip_prefix('f')
++        && let Ok(n) = rest.parse::<u32>()
++        && (1..=12).contains(&n)
++    {
++        return Some(0x70 + n as u8 - 1);
++    }
++    if let Some(hex) = lower.strip_prefix("0x")
++        && let Ok(v) = u8::from_str_radix(hex, 16)
++        && v > 0
++    {
++        return Some(v);
++    }
++    Some(match lower.as_str() {
++        "enter" | "return" => 0x0D,
++        "esc" | "escape" => 0x1B,
++        "tab" => 0x09,
++        "backspace" | "back" => 0x08,
++        "space" => 0x20,
++        "up" => 0x26,
++        "down" => 0x28,
++        "left" => 0x25,
++        "right" => 0x27,
++        "shift" | "lshift" => 0xA0,
++        "rshift" => 0xA1,
++        "ctrl" | "lctrl" => 0xA2,
++        "rctrl" => 0xA3,
++        "alt" | "lalt" => 0xA4,
++        "ralt" => 0xA5,
++        "capslock" => 0x14,
++        "home" => 0x24,
++        "end" => 0x23,
++        "pageup" | "pgup" => 0x21,
++        "pagedown" | "pgdn" => 0x22,
++        "insert" => 0x2D,
++        "delete" | "del" => 0x2E,
++        "menu" => 0x5D,
++        "mouseleft" | "mbutton1" | "mouse1" | "mb1" => 0x01,
++        "mouseright" | "mbutton2" | "mouse2" | "mb2" => 0x02,
++        "mousemiddle" | "mbutton3" | "mouse3" | "mb3" => 0x04,
++        "mousebutton4" | "mouseback" | "mbutton4" | "mb4" => 0x05,
++        "mousebutton5" | "mouseforward" | "mbutton5" | "mb5" => 0x06,
++        _ => return None,
++    })
++}
++
++/// The control a conf action names: the sixteen buttons under their own and
++/// their long names, the two triggers, the eight stick directions.
++fn conf_action(name: &str) -> Option<PadControl> {
++    use PadControl as C;
++    Some(match name.to_ascii_lowercase().trim() {
++        "a" => C::A,
++        "b" => C::B,
++        "x" => C::X,
++        "y" => C::Y,
++        "lb" | "leftshoulder" | "leftbumper" => C::LeftShoulder,
++        "rb" | "rightshoulder" | "rightbumper" => C::RightShoulder,
++        "ls" | "leftstick" | "leftstickclick" => C::LeftStick,
++        "rs" | "rightstick" | "rightstickclick" => C::RightStick,
++        "start" | "menu" => C::Menu,
++        "view" | "back" | "select" => C::View,
++        "up" | "dpadup" => C::Up,
++        "down" | "dpaddown" => C::Down,
++        "left" | "dpadleft" => C::Left,
++        "right" | "dpadright" => C::Right,
++        "lt" | "lefttrigger" => C::LeftTrigger,
++        "rt" | "righttrigger" => C::RightTrigger,
++        "leftstickup" => C::LeftStickUp,
++        "leftstickdown" => C::LeftStickDown,
++        "leftstickleft" => C::LeftStickLeft,
++        "leftstickright" => C::LeftStickRight,
++        "rightstickup" => C::RightStickUp,
++        "rightstickdown" => C::RightStickDown,
++        "rightstickleft" => C::RightStickLeft,
++        "rightstickright" => C::RightStickRight,
++        _ => return None,
++    })
++}
++
++/// What an action's key is in the stand-in pad's table: a button's bit, a
++/// trigger, a stick's direction.
++fn conf_word(control: PadControl) -> PadKey {
++    use PadControl as C;
++    match control {
++        C::Menu => PadKey::Button(MENU),
++        C::View => PadKey::Button(VIEW),
++        C::A => PadKey::Button(A),
++        C::B => PadKey::Button(B),
++        C::X => PadKey::Button(X),
++        C::Y => PadKey::Button(Y),
++        C::Up => PadKey::Button(UP),
++        C::Down => PadKey::Button(DOWN),
++        C::Left => PadKey::Button(LEFT),
++        C::Right => PadKey::Button(RIGHT),
++        C::LeftShoulder => PadKey::Button(LEFT_SHOULDER),
++        C::RightShoulder => PadKey::Button(RIGHT_SHOULDER),
++        C::LeftStick => PadKey::Button(LEFT_STICK),
++        C::RightStick => PadKey::Button(RIGHT_STICK),
++        C::LeftTrigger => PadKey::LeftTrigger,
++        C::RightTrigger => PadKey::RightTrigger,
++        c => PadKey::Axis(c),
++    }
++}
++
++/// One trigger's smoothing numbers (`LTsmoothing`, `RTsmoothing`): the chase
++/// seconds of a tapped key's rise and fall, and the snap percent clamped off
++/// both ends. Zeros read the raw key.
++#[derive(Clone, Copy, Debug, Default, PartialEq)]
++struct Smoothing {
++    rise: f32,
++    fall: f32,
++    snap: f32,
++}
++
++impl Smoothing {
++    /// The shipped defaults: a quarter second of chase up, two fifths down,
++    /// five percent clamped off each end.
++    const ON: Self = Self { rise: 0.25, fall: 0.4, snap: 0.05 };
++
++    fn off(&self) -> bool {
++        self.rise <= 0.0 && self.fall <= 0.0
++    }
++}
++
++/// One trigger's running smoothed value, stepped from the poll thread.
++#[derive(Default)]
++struct Smoother {
++    value: f32,
++    last: u64,
++    primed: bool,
++}
++
++impl Smoother {
++    /// Chases the key: up with `rise` while lit, completing to full past the
++    /// top clamp, down with `fall` on release, floored to zero at the bottom
++    /// clamp. `now` is microseconds on [`START`]'s clock; a zero rise or fall
++    /// reads the raw key for that edge.
++    fn step(&mut self, lit: bool, now: u64, sm: &Smoothing) -> f32 {
++        let dt = if self.primed { now.saturating_sub(self.last).min(200_000) } else { 0 };
++        self.last = now;
++        self.primed = true;
++        self.value = if lit {
++            if sm.rise <= 0.0 {
++                1.0
++            } else {
++                let k = 1.0 - (-(dt as f32 / 1.0e6 / sm.rise)).exp();
++                let v = self.value + (1.0 - self.value) * k;
++                if sm.snap > 0.0 && v >= 1.0 - sm.snap {
++                    1.0
++                } else {
++                    v
++                }
++            }
++        } else if sm.fall <= 0.0 {
++            0.0
++        } else {
++            let k = 1.0 - (-(dt as f32 / 1.0e6 / sm.fall)).exp();
++            let v = self.value - self.value * k;
++            if v <= sm.snap.max(0.5 / 255.0) {
++                0.0
++            } else {
++                v
++            }
++        };
++        self.value
++    }
++}
++
++/// What one `keybinds.conf` says: the stand-in pad's table told by action,
++/// with the mouse and smoothing options. An action no line names keeps the
++/// tables' word; one a line names reads the line's keys alone, and the keys
++/// the tables or the start would have read for it are given to nothing.
++#[derive(Clone, Debug, Default, PartialEq)]
++struct Conf {
++    /// (virtual key, what it is). Keys 0x01 to 0x06 are mouse buttons.
++    given: Vec<(u8, PadKey)>,
++    /// The mouse rides the camera, as `VICTORY_NATIVE_MOUSE=1` has it;
++    /// `None` where no line says either way. On unless the file says off.
++    mouse_aim: Option<bool>,
++    /// Deflection per pixel of motion, as `VICTORY_MOUSE_SENS`.
++    mouse_sensitivity: Option<f32>,
++    left_smooth: Smoothing,
++    right_smooth: Smoothing,
++}
++
++impl Conf {
++    /// Reads the text: one `Action = Key, ...` per line, `#` starts a
++    /// comment, several keys may share an action, one key may serve several
++    /// of them, and an empty value unbinds. A line overrides its action, the
++    /// last word holding. An unknown name warns and leaves the action's word
++    /// as it was.
++    fn load(text: &str) -> (Self, Vec<String>) {
++        let mut c = Self::default();
++        let mut warns = Vec::new();
++        for (at, line) in text.lines().enumerate() {
++            let line = line.split('#').next().unwrap_or("").trim();
++            if line.is_empty() {
++                continue;
++            }
++            let Some((action, keys)) = line.split_once('=') else {
++                warns.push(format!("line {}: not an assignment", at + 1));
++                continue;
++            };
++            let word = action.trim().to_ascii_lowercase();
++            match word.as_str() {
++                "mouse" | "mouseaim" => {
++                    c.mouse_aim = match keys.trim().to_ascii_lowercase().as_str() {
++                        "" | "off" | "false" | "0" | "no" => Some(false),
++                        "on" | "true" | "1" | "yes" => Some(true),
++                        _ => {
++                            warns.push(format!("line {}: not on or off", at + 1));
++                            continue;
++                        }
++                    };
++                    continue;
++                }
++                "mousesensitivity" => {
++                    match keys.trim().parse::<f32>() {
++                        Ok(v) if (0.01..=2.0).contains(&v) => c.mouse_sensitivity = Some(v),
++                        Ok(v) => warns.push(format!("line {}: {v} out of 0.01 to 2", at + 1)),
++                        Err(_) => warns.push(format!("line {}: not a number", at + 1)),
++                    }
++                    continue;
++                }
++                "ltsmoothing" | "rtsmoothing" => {
++                    let slot =
++                        if word == "ltsmoothing" { &mut c.left_smooth } else { &mut c.right_smooth };
++                    match parse_smoothing(keys.trim()) {
++                        Ok(sm) => *slot = sm,
++                        Err(what) => warns.push(format!("line {}: {what}", at + 1)),
++                    }
++                    continue;
++                }
++                _ => {}
++            }
++            let Some(control) = conf_action(action.trim()) else {
++                warns.push(format!("line {}: unknown action {}", at + 1, action.trim()));
++                continue;
++            };
++            let mut bound: Vec<u8> = Vec::new();
++            let mut nonsense = false;
++            for name in keys.split([' ', ',']).map(str::trim).filter(|k| !k.is_empty()) {
++                match key_vk(name) {
++                    Some(vk) => {
++                        if !bound.contains(&vk) {
++                            bound.push(vk);
++                        }
++                    }
++                    None => {
++                        nonsense = true;
++                        warns.push(format!("line {}: unknown key {name}", at + 1));
++                    }
++                }
++            }
++            if nonsense && bound.is_empty() {
++                continue; // every key was nonsense; the action keeps its word
++            }
++            let word = conf_word(control);
++            let mut dropped: Vec<u8> = Vec::new();
++            c.given.retain(|(k, w)| {
++                let gone = *w == word && !bound.contains(k);
++                if gone {
++                    dropped.push(*k);
++                }
++                !gone
++            });
++            for vk in &bound {
++                // The key of this line is this action's now: no neutralizer.
++                c.given.retain(|(k, w)| !(*k == *vk && matches!(w, PadKey::Button(0))));
++                c.given.push((*vk, word));
++            }
++            // The tables' own key of the action presses nothing until some
++            // line gives it a word; where one already has, that word stands.
++            dropped.push(fallback_key(control));
++            for vk in dropped {
++                if !c.given.iter().any(|(k, _)| *k == vk) {
++                    c.given.push((vk, PadKey::Button(0)));
++                }
++            }
++        }
++        (c, warns)
++    }
++}
++
++/// `Smoothing` from a conf value: `off` or empty for the raw key, `on` for
++/// the shipped defaults, or three numbers: rise and fall in milliseconds and
++/// snap as the percent clamped off both ends.
++fn parse_smoothing(value: &str) -> Result<Smoothing, &'static str> {
++    let words: Vec<&str> = value.split([' ', ',']).filter(|w| !w.is_empty()).collect();
++    let ms = |w: &str| w.parse::<f32>().ok().filter(|v| (0.0..=5000.0).contains(v));
++    let pct = |w: &str| w.parse::<f32>().ok().filter(|v| (0.0..=100.0).contains(v));
++    match words.as_slice() {
++        [] | ["off"] => Ok(Smoothing::default()),
++        ["on"] => Ok(Smoothing::ON),
++        [r, f, s] => match (ms(r), ms(f), pct(s)) {
++            (Some(r), Some(f), Some(s)) => Ok(Smoothing {
++                rise: r / 1000.0,
++                fall: f / 1000.0,
++                snap: s / 100.0,
++            }),
++            _ => Err("want rise and fall in ms and snap in percent, or on or off"),
++        },
++        _ => Err("want off, on, or rise fall snap"),
++    }
++}
++
++/// The conf path: `VICTORY_KEYBINDS` first, else a `keybinds.conf` next to
++/// the executable, else nothing, and the tables stand.
++fn resolve_conf() -> Option<std::path::PathBuf> {
++    if let Some(list) = std::env::var_os("VICTORY_KEYBINDS") {
++        let path = std::path::PathBuf::from(list);
++        if !path.is_file() {
++            tracing::warn!(file = %path.display(), "VICTORY_KEYBINDS points at no file; the tables stand");
++        }
++        return Some(path);
++    }
++    let beside = std::env::current_exe().ok()?.parent()?.join("keybinds.conf");
++    beside.is_file().then_some(beside)
++}
++
++/// The file and the word last read from it; an edit is noticed within a
++/// second, and a file that no longer reads keeps the word it had.
++#[derive(Default)]
++struct ConfLive {
++    path: Option<std::path::PathBuf>,
++    mtime: Option<std::time::SystemTime>,
++    checked: Option<Instant>,
++    conf: Option<Conf>,
++}
++
++impl ConfLive {
++    fn get(&mut self, now: Instant) -> Option<&Conf> {
++        if self.checked.is_some_and(|at| now.duration_since(at) < RECHECK) {
++            return self.conf.as_ref();
++        }
++        self.checked = Some(now);
++        if self.path.is_none() {
++            self.path = resolve_conf();
++        }
++        let Some(path) = self.path.clone() else {
++            CONF_MOUSE_ON.store(false, Ordering::Relaxed);
++            return None;
++        };
++        let Ok(text) = std::fs::read_to_string(&path) else {
++            if self.mtime.is_some() {
++                tracing::warn!(file = %path.display(), "keybinds unreadable, keeping the mapping");
++            }
++            self.mtime = None;
++            return self.conf.as_ref();
++        };
++        let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
++        if self.conf.is_none() || mtime != self.mtime {
++            let (conf, warns) = Conf::load(&text);
++            for w in &warns {
++                tracing::warn!(file = %path.display(), "keybinds: {w}");
++            }
++            tracing::info!(file = %path.display(), keys = conf.given.len(), "keybinds loaded");
++            if let Some(s) = conf.mouse_sensitivity {
++                MOUSE_SENS_BITS
++                    .store(s.clamp(MIN_MOUSE_SENS, MAX_MOUSE_SENS).to_bits(), Ordering::Relaxed);
++            }
++            CONF_MOUSE_ON.store(conf.mouse_aim.unwrap_or(false), Ordering::Relaxed);
++            self.mtime = mtime;
++            self.conf = Some(conf);
++        }
++        self.conf.as_ref()
++    }
++}
++
++/// How often the conf's clock is looked at: an edit lands within this.
++const RECHECK: Duration = Duration::from_secs(1);
++
++static CONF: LazyLock<Mutex<ConfLive>> = LazyLock::new(|| Mutex::new(ConfLive::default()));
++/// The file's word on mouse aiming, where a start did not give one.
++static CONF_MOUSE_ON: AtomicBool = AtomicBool::new(false);
++
++/// What `keybinds.conf` says right now, if it says anything.
++fn conf() -> Option<Conf> {
++    lock(&CONF).get(Instant::now()).cloned()
++}
++
++/// The start's own keys with the file's word on top: where the file gives a
++/// key anything, that key stops being what they said.
++fn conf_apply(env: &[(u8, PadKey)], c: &Conf) -> Vec<(u8, PadKey)> {
++    let mut keys = env.to_vec();
++    for (vk, word) in &c.given {
++        keys.retain(|(k, _)| *k != *vk);
++        keys.push((*vk, *word));
++    }
++    keys
++}
++
++/// The stand-in pad's table right now: [`parse_pad_keys`]' and the file's
++/// word as one, noticed within a second of an edit.
++fn pad_keys() -> Arc<[(u8, PadKey)]> {
++    static MERGED: LazyLock<Mutex<(Option<Conf>, Arc<[(u8, PadKey)]>)>> =
++        LazyLock::new(|| Mutex::new((None, Arc::from(env_pad_keys().to_vec().into_boxed_slice()))));
++    let c = conf();
++    let mut m = lock(&MERGED);
++    if m.0 != c {
++        let keys = match &c {
++            Some(c) => conf_apply(env_pad_keys(), c),
++            None => env_pad_keys().to_vec(),
++        };
++        *m = (c, Arc::from(keys.into_boxed_slice()));
++    }
++    Arc::clone(&m.1)
++}
++
+ /// The stand-in pad; `native`: native mouse aiming is on
+ /// ([`native_mouse_enabled`]), which adds [`NATIVE_BUTTONS`].
+ fn fallback_for_seat(keys: &[KeyState], seat: VehicleSeat, native: bool) -> PadState {
+@@ -383,9 +811,23 @@
+     if !native && let Some(state) = mnk::sample() {
+         return state;
+     }
+-    fallback_seated(keys, pad_keys(), seat, native)
++    let given = pad_keys();
++    let mut state = fallback_seated(keys, &given, seat, native);
++    // A tapped trigger key settles like an analog pull, where the file asks.
++    if let Some(c) = conf() {
++        if !(c.left_smooth.off() && c.right_smooth.off()) {
++            let now = START.elapsed().as_micros() as u64;
++            let mut steps = lock(&SMOOTH);
++            state.left_trigger = steps[0].step(state.left_trigger > 0.5, now, &c.left_smooth);
++            state.right_trigger = steps[1].step(state.right_trigger > 0.5, now, &c.right_smooth);
++        }
++    }
++    state
+ }
+ 
++/// The stand-in pad's smoothed triggers, carried poll to poll.
++static SMOOTH: LazyLock<Mutex<[Smoother; 2]>> = LazyLock::new(|| Mutex::new(Default::default()));
++
+ /// [`fallback_seated`] on foot, native mouse aiming off.
+ #[cfg(test)]
+ fn fallback_with(keys: &[KeyState], given: &[(u8, PadKey)]) -> PadState {
+@@ -410,7 +852,7 @@
+         keys.iter().any(|k| match pad_key(k) {
+             0 => k.virtual_key == vk,
+             place => place == vk,
+-        })
++        }) || mouse_vk_down(vk)
+     };
+     let given_key = |vk: u8| given.iter().any(|(k, _)| *k == vk);
+     // A key the start gave a button is no longer what the tables say.
+@@ -456,14 +898,52 @@
+     };
+     for (_, key) in given.iter().filter(|(vk, _)| !seat_key(*vk) && held(*vk)) {
+         match key {
++            PadKey::Button(0) => {}
+             PadKey::Button(bit) => pad.buttons |= bit,
+             PadKey::LeftTrigger => pad.left_trigger = 1.0,
+             PadKey::RightTrigger => pad.right_trigger = 1.0,
++            PadKey::Axis(control) => steer(&mut pad, *control),
+         }
+     }
++    pad.left_x = pad.left_x.clamp(-1.0, 1.0);
++    pad.left_y = pad.left_y.clamp(-1.0, 1.0);
++    pad.right_x = pad.right_x.clamp(-1.0, 1.0);
++    pad.right_y = pad.right_y.clamp(-1.0, 1.0);
+     pad
+ }
+ 
++/// One stick's direction at full, where a `keybinds.conf` line gave it a key.
++fn steer(pad: &mut PadState, control: PadControl) {
++    use PadControl as C;
++    match control {
++        C::LeftStickUp => pad.left_y += 1.0,
++        C::LeftStickDown => pad.left_y -= 1.0,
++        C::LeftStickLeft => pad.left_x -= 1.0,
++        C::LeftStickRight => pad.left_x += 1.0,
++        C::RightStickUp => pad.right_y += 1.0,
++        C::RightStickDown => pad.right_y -= 1.0,
++        C::RightStickLeft => pad.right_x -= 1.0,
++        C::RightStickRight => pad.right_x += 1.0,
++        _ => {}
++    }
++}
++
++/// Whether a mouse button of the conf's 0x01 to 0x06 is held. The keyboard
++/// says nothing about it; the pointer answers for itself, as the F1 sampler
++/// has it read its bindings.
++#[cfg(windows)]
++fn mouse_vk_down(vk: u8) -> bool {
++    matches!(vk, 0x01..=0x06) && unsafe {
++        windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(i32::from(vk)) < 0
++    }
++}
++
++/// The keyboard alone elsewhere: a mouse button is never the held key.
++#[cfg(not(windows))]
++fn mouse_vk_down(_: u8) -> bool {
++    false
++}
++
+ #[cfg(test)]
+ fn fallback(keys: &[KeyState]) -> PadState {
+     fallback_for_seat(keys, VehicleSeat::None, false)
+@@ -987,7 +1467,8 @@
+                     native: self.native,
+                     native_travel: source.native_travel(),
+                 };
+-                follow.observe(START.elapsed(), &read, pad_keys(), |slot| source.family(slot));
++                let given = pad_keys();
++                follow.observe(START.elapsed(), &read, &given, |slot| source.family(slot));
+             }
+             (pads, keys, mouse, overlay)
+         };
+@@ -1190,6 +1671,10 @@
+ /// not).
+ #[cfg(windows)]
+ fn known_keys() -> Result<(), &'static str> {
++    // A keybinds.conf says what every key is: its caps can be drawn.
++    if conf().is_some() {
++        return Ok(());
++    }
+     let bindings_set = std::env::var_os("VICTORY_MNK_BINDINGS").is_some();
+     if stock_key_prompts_for(native_mouse_enabled(), bindings_set) {
+         Ok(())
+@@ -1207,9 +1692,9 @@
+     let native = native_mouse_enabled();
+     let given = pad_keys();
+     let mouse = native || (look().is_some() && super::lifecycle::enabled("VICTORY_MOUSE_CAPTURE"));
+-    let mut sets = vec![prompt_inputs(given, native, mouse, VehicleSeat::None)];
++    let mut sets = vec![prompt_inputs(&given, native, mouse, VehicleSeat::None)];
+     if native {
+-        sets.push(prompt_inputs(given, native, mouse, VehicleSeat::Driver));
++        sets.push(prompt_inputs(&given, native, mouse, VehicleSeat::Driver));
+     }
+     sets
+ }
+@@ -1406,12 +1891,21 @@
+     }
+     for &(vk, key) in given.iter().filter(|(vk, _)| !seat_key(*vk)) {
+         let control = match key {
++            PadKey::Button(0) => None,
+             PadKey::Button(bit) => button_control(bit),
+             PadKey::LeftTrigger => Some(C::LeftTrigger),
+             PadKey::RightTrigger => Some(C::RightTrigger),
++            PadKey::Axis(control) => Some(control),
++        };
++        // The conf's mouse buttons show as the mouse's own pictures.
++        let cap = match vk {
++            0x01 => PadInput::MouseLeft,
++            0x02 => PadInput::MouseRight,
++            0x04 => PadInput::MouseMiddle,
++            _ => PadInput::Key(vk),
+         };
+         if let Some(control) = control {
+-            offer(control, PadInput::Key(vk));
++            offer(control, cap);
+         }
+     }
+     if mouse {
+@@ -2174,7 +2668,7 @@
+ }
+ 
+ pub fn native_mouse_enabled() -> bool {
+-    *NATIVE_MOUSE_ON
++    *NATIVE_MOUSE_ON || CONF_MOUSE_ON.load(Ordering::Relaxed)
+ }
+ 
+ pub fn mouse_captured() -> bool {
