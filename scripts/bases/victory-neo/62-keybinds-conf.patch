@@ -234,7 +234,7 @@
 +    /// The mouse rides the camera, as `VICTORY_NATIVE_MOUSE=1` has it;
 +    /// `None` where no line says either way. On unless the file says off.
 +    mouse_aim: Option<bool>,
-+    /// Deflection per pixel of motion, as `VICTORY_MOUSE_SENS`.
++    /// Sensitivity in the example's units, mapped to `VICTORY_MOUSE_SENS`.
 +    mouse_sensitivity: Option<f32>,
 +    left_smooth: Smoothing,
 +    right_smooth: Smoothing,
@@ -395,7 +395,7 @@
 +            self.path = resolve_conf();
 +        }
 +        let Some(path) = self.path.clone() else {
-+            CONF_MOUSE_ON.store(false, Ordering::Relaxed);
++            CONF_MOUSE_ON.store(0, Ordering::Relaxed);
 +            return None;
 +        };
 +        let Ok(text) = std::fs::read_to_string(&path) else {
@@ -414,9 +414,9 @@
 +            tracing::info!(file = %path.display(), keys = conf.given.len(), "keybinds loaded");
 +            if let Some(s) = conf.mouse_sensitivity {
 +                MOUSE_SENS_BITS
-+                    .store(s.clamp(MIN_MOUSE_SENS, MAX_MOUSE_SENS).to_bits(), Ordering::Relaxed);
++                    .store((s * 0.015).clamp(MIN_MOUSE_SENS, MAX_MOUSE_SENS).to_bits(), Ordering::Relaxed);
 +            }
-+            CONF_MOUSE_ON.store(conf.mouse_aim.unwrap_or(false), Ordering::Relaxed);
++            CONF_MOUSE_ON.store(match conf.mouse_aim { Some(true) => 1, Some(false) => -1, None => 0 }, Ordering::Relaxed);
 +            self.mtime = mtime;
 +            self.conf = Some(conf);
 +        }
@@ -429,7 +429,7 @@
 +
 +static CONF: LazyLock<Mutex<ConfLive>> = LazyLock::new(|| Mutex::new(ConfLive::default()));
 +/// The file's word on mouse aiming, where a start did not give one.
-+static CONF_MOUSE_ON: AtomicBool = AtomicBool::new(false);
++static CONF_MOUSE_ON: AtomicI32 = AtomicI32::new(0);
 +
 +/// What `keybinds.conf` says right now, if it says anything.
 +fn conf() -> Option<Conf> {
@@ -615,7 +615,7 @@
  
  pub fn native_mouse_enabled() -> bool {
 -    *NATIVE_MOUSE_ON
-+    *NATIVE_MOUSE_ON || CONF_MOUSE_ON.load(Ordering::Relaxed)
++    { let c = CONF_MOUSE_ON.load(Ordering::Relaxed); c != -1 && (*NATIVE_MOUSE_ON || c == 1) }
  }
  
  pub fn mouse_captured() -> bool {
