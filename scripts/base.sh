@@ -21,13 +21,19 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 name="${1:?usage: scripts/base.sh klbf-lab|victory-fork|victory-7900xtx|victory-corgi|belobug|victory-drae|victory-neo}"
+# Other repositories that hold the commit, tried after the base's own.
+forks=()
 case "$name" in
     klbf-lab) repo=https://github.com/PastiiJay/klbf-lab commit=3c2dbec66faafe6701d86090d5e7e53957f5c88c ;;
     victory-fork) repo=https://github.com/fxceless/victory-fork commit=085ee7c4c3d1dfaed41d683fa9f465a6f9dac8c3 ;;
     victory-7900xtx) repo=https://github.com/avatarmanz/VIctory-7900XTX commit=a9400a6d62ccc8309dab9a5f38a2eb730ce176aa ;;
     victory-corgi) repo=https://github.com/corgansm/victory-corgi commit=76eebd5de045053efc385cf477c174cf984cd749 ;;
     belobug) repo=https://github.com/Belobug/VIctory-Belobug-AMD commit=cd8dfc06ace7ccb91a19431e74bc2d0de2a10145 ;;
-    victory-neo) repo=https://github.com/KyleS98/VIctory-Neo commit=c85b5fd2730b420c361b5bb37e790ef454697a91 ;;
+    # KyleS98/VIctory-Neo left GitHub on 2026-12-04: its forks hold the commit.
+    victory-neo)
+        repo=https://github.com/KyleS98/VIctory-Neo commit=c85b5fd2730b420c361b5bb37e790ef454697a91
+        forks=(https://github.com/LordM8YT/VIctory-Nordic https://github.com/upipibi/VIctory-Neo)
+        ;;
     victory-drae) repo=https://github.com/Draesia/victory-drae commit=10a5bbafca2446f4235657d3fcc8fa047286cf5d ;;
     *) echo "base.sh: unknown base $name (klbf-lab, victory-fork, victory-7900xtx, victory-corgi, belobug, victory-drae, victory-neo)" >&2; exit 2 ;;
 esac
@@ -60,13 +66,19 @@ if [[ "$(cat "$src/.prepared" 2>/dev/null)" != "$want" ]]; then
         rm -rf "${src:?}"
         mkdir -p "$src"
         git -C "$src" init -q
-        # GitHub first, then git.gtahub.st's mirror of it (forks get taken
-        # down: VIctory-7900XTX and VIctory-Belobug-AMD on 2026-11-27).
+        # GitHub first, then the base's forks, then git.gtahub.st's mirror
+        # of it (forks get taken down: VIctory-7900XTX and
+        # VIctory-Belobug-AMD on 2026-11-27).
         mirror="https://git.gtahub.st/github/$(basename "$(dirname "$repo")")--$(basename "$repo")"
-        if ! GIT_TERMINAL_PROMPT=0 git -C "$src" fetch -q --depth 1 "$repo" "$commit"; then
-            echo "base.sh: $repo is not there, trying its mirror $mirror" >&2
-            GIT_TERMINAL_PROMPT=0 git -C "$src" fetch -q --depth 1 "$mirror" "$commit"
-        fi
+        fetched=
+        for url in "$repo" "${forks[@]}" "$mirror"; do
+            if GIT_TERMINAL_PROMPT=0 git -C "$src" fetch -q --depth 1 "$url" "$commit"; then
+                fetched=$url
+                break
+            fi
+            echo "base.sh: ${commit:0:12} is not at $url" >&2
+        done
+        [[ -n "$fetched" ]] || { echo "base.sh: $name could not be fetched" >&2; exit 1; }
         git -C "$src" checkout -q FETCH_HEAD
     else
         echo "base.sh: applying $name's patches again" >&2
