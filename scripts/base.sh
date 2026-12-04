@@ -31,7 +31,7 @@ case "$name" in
     belobug) repo=https://github.com/Belobug/VIctory-Belobug-AMD commit=cd8dfc06ace7ccb91a19431e74bc2d0de2a10145 ;;
     # KyleS98/VIctory-Neo left GitHub on 2026-12-04: its forks hold the commit.
     victory-neo)
-        repo=https://github.com/KyleS98/VIctory-Neo commit=c85b5fd2730b420c361b5bb37e790ef454697a91
+        repo=https://github.com/KyleS98/VIctory-Neo commit=041a95927095f85886df9b36ae58fe9cd393c7d6
         forks=(https://github.com/LordM8YT/VIctory-Nordic https://github.com/upipibi/VIctory-Neo)
         ;;
     victory-drae) repo=https://github.com/Draesia/victory-drae commit=10a5bbafca2446f4235657d3fcc8fa047286cf5d ;;
