@@ -339,8 +339,8 @@ impl Editor {
             i.events
                 .iter()
                 .filter_map(|e| {
-                    if let egui::Event::Key { key, pressed, .. } = e {
-                        key_name(*key).map(|n| (conf::marked(conf::is_azerty(&self.text), n), *pressed))
+                    if let e @ egui::Event::Key { pressed, .. } = e {
+                        event_name(e).map(|n| (conf::marked(conf::is_azerty(&self.text), n), *pressed))
                     } else {
                         None
                     }
@@ -666,13 +666,12 @@ impl eframe::App for Editor {
         let (pressed_key, pressed_button, key_events, mods) = ctx.input(|i| {
             let key = i.events.iter().find_map(|e| {
                 if let egui::Event::Key {
-                    key,
                     pressed: true,
                     repeat: false,
                     ..
                 } = e
                 {
-                    key_name(*key).map(|n| conf::marked(azerty, n))
+                    event_name(e).map(|n| conf::marked(azerty, n))
                 } else {
                     None
                 }
@@ -696,8 +695,8 @@ impl eframe::App for Editor {
                 .events
                 .iter()
                 .filter_map(|e| {
-                    if let egui::Event::Key { key, pressed, .. } = e {
-                        key_name(*key).map(|name| (conf::marked(azerty, name), *pressed))
+                    if let e @ egui::Event::Key { pressed, .. } = e {
+                        event_name(e).map(|name| (conf::marked(azerty, name), *pressed))
                     } else if let egui::Event::PointerButton { button, pressed, .. } = e {
                         Some((mouse_name(*button), *pressed))
                     } else {
@@ -1132,6 +1131,21 @@ impl eframe::App for Editor {
     }
 }
 
+/// The pressed key's US place, straight off the hardware: `physical_key`
+/// ignores the active keymap, so the box binds the key under the finger,
+/// whatever board it was built for. The layout-aware `key` field is only
+/// the fallback, for the frames where the physical code is unknown.
+fn event_name(e: &egui::Event) -> Option<&'static str> {
+    if let egui::Event::Key {
+        key, physical_key, ..
+    } = e
+    {
+        key_name(physical_key.unwrap_or(*key))
+    } else {
+        None
+    }
+}
+
 /// The key's name in `keybinds.conf` spelling; None for keys the file
 /// cannot hold.
 fn key_name(key: egui::Key) -> Option<&'static str> {
@@ -1220,7 +1234,36 @@ fn main() -> eframe::Result {
 
 #[cfg(test)]
 mod tests {
-    use super::smoothing_ms;
+    use super::{event_name, smoothing_ms};
+
+    #[test]
+    fn the_capture_reads_the_physical_place() {
+        let press = |key, physical| egui::Event::Key {
+            key,
+            physical_key: physical,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        // The AZERTY marked-Z key: the keymap says Z, the hardware says W.
+        // The binding follows the finger: the W place.
+        let ev = press(egui::Key::Z, Some(egui::Key::W));
+        assert_eq!(event_name(&ev), Some("W"));
+        // The marked-A key sits at the US Q place.
+        let ev = press(egui::Key::A, Some(egui::Key::Q));
+        assert_eq!(event_name(&ev), Some("Q"));
+        // A bare US board: keymap and place agree, nothing changes.
+        let ev = press(egui::Key::W, Some(egui::Key::W));
+        assert_eq!(event_name(&ev), Some("W"));
+        // No physical code (web eframe): the keymap's word stands.
+        let ev = press(egui::Key::Enter, None);
+        assert_eq!(event_name(&ev), Some("Enter"));
+        // Non-key events name nothing.
+        assert_eq!(
+            event_name(&egui::Event::PointerMoved(egui::pos2(0.0, 0.0))),
+            None
+        );
+    }
 
     #[test]
     fn smoothing_line_reads_whole_and_back() {
