@@ -1,0 +1,489 @@
+--- a/crates/victory-hle/src/modules/gameinput.rs
++++ b/crates/victory-hle/src/modules/gameinput.rs
+@@ -81,10 +81,15 @@
+     (b'H', RIGHT_STICK),
+ ];
+ 
+-/// A keyboard key by name, as `keybinds.conf` and `VICTORY_KEYS` spell it:
+-/// a letter or digit, or `Enter`, `Esc`, `Tab`, `Backspace`, `Space`, an
+-/// arrow, `Shift`, `Ctrl`, `Alt`, `Home`, `End`, `PageUp`, `PageDown`,
+-/// `Insert`, `Delete`, `Menu`, or `F1` to `F12`.
++/// A keyboard key or mouse button by name, as `keybinds.conf` and
++/// `VICTORY_KEYS` spell it: a letter or digit, or `Enter`, `Esc`, `Tab`,
++/// `Backspace`, `Space`, an arrow, `Shift`, `Ctrl`, `Alt`, `Home`, `End`,
++/// `PageUp`, `PageDown`, `Insert`, `Delete`, `Menu`, or `F1` to `F12`.
++/// A mouse button is `MouseLeft`, `MouseRight`, `MouseMiddle`,
++/// `MouseButton4` or `MouseButton5`; `MouseBack`/`MouseForward` and the
++/// short `MB1` to `MB5` work too. Mouse buttons take Windows virtual-key
++/// codes 0x01 to 0x06, below the keyboard's scan, so no name can collide
++/// with one.
+ fn key_vk(name: &str) -> Option<u8> {
+     let lower = name.to_ascii_lowercase();
+     if lower.len() == 1 && lower.as_bytes()[0].is_ascii_alphanumeric() {
+@@ -116,16 +121,21 @@
+         "insert" => 0x2D,
+         "delete" | "del" => 0x2E,
+         "menu" => 0x5D,
++        "mouseleft" | "mbutton1" | "mb1" => 0x01,
++        "mouseright" | "mbutton2" | "mb2" => 0x02,
++        "mousemiddle" | "mbutton3" | "mb3" => 0x04,
++        "mousebutton4" | "mouseback" | "mb4" => 0x05,
++        "mousebutton5" | "mouseforward" | "mb5" => 0x06,
+         _ => return None,
+     };
+     Some(vk)
+ }
+ 
+-/// The stand-in pad's keyboard mapping: which key presses which button,
+-/// and which key drives each analog action. A zero virtual key means the
+-/// action is unbound. Several keys may share a button; analog actions take
+-/// one key each.
+-#[derive(Clone, Debug, PartialEq, Eq)]
++/// The stand-in pad's keyboard and mouse mapping: which key presses which
++/// button, which key drives each analog action, and how the cursor rides
++/// the right stick. A zero virtual key means the action is unbound.
++/// Several keys may share a button; analog actions take one key each.
++#[derive(Clone, Debug, PartialEq)]
+ struct Mapping {
+     /// (virtual key, button bit); a button may appear once per bound key.
+     buttons: Vec<(u8, u32)>,
+@@ -139,6 +149,10 @@
+     right_down: u8,
+     right_left: u8,
+     right_right: u8,
++    /// Mouse motion rides on top of the right stick (aim).
++    mouse_aim: bool,
++    /// Right-stick deflection per pixel of cursor motion.
++    mouse_sensitivity: f32,
+ }
+ 
+ impl Default for Mapping {
+@@ -147,6 +161,8 @@
+     fn default() -> Self {
+         Mapping {
+             buttons: FALLBACK_BUTTONS.to_vec(),
++            mouse_aim: true,
++            mouse_sensitivity: 0.1,
+             left_trigger: b'Z',
+             right_trigger: b'C',
+             left_up: b'W',
+@@ -179,6 +195,34 @@
+                 warns.push(format!("line {}: not an assignment", at + 1));
+                 continue;
+             };
++            // Mouse options are settings, not actions: read case
++            // insensitively, before the value is taken for key names.
++            match action.trim().to_ascii_lowercase().as_str() {
++                "mouse" | "mouseaim" => {
++                    map.mouse_aim = match keys.trim().to_ascii_lowercase().as_str() {
++                        "" | "off" | "false" | "0" | "no" => false,
++                        "on" | "true" | "1" | "yes" => true,
++                        _ => {
++                            warns.push(format!("line {}: not on or off", at + 1));
++                            continue;
++                        }
++                    };
++                    continue;
++                }
++                "mousesensitivity" => {
++                    match keys.trim().parse::<f32>() {
++                        Ok(v) if (0.01..=2.0).contains(&v) => map.mouse_sensitivity = v,
++                        Ok(v) => {
++                            warns.push(format!("line {}: {v} out of 0.01..=2", at + 1));
++                        }
++                        Err(_) => {
++                            warns.push(format!("line {}: not a number", at + 1));
++                        }
++                    }
++                    continue;
++                }
++                _ => {}
++            }
+             let mut bound = Vec::new();
+             for name in keys.split([' ', ',']).filter(|k| !k.trim().is_empty()) {
+                 match key_vk(name.trim()) {
+@@ -245,6 +289,16 @@
+     right_y: f32,
+ }
+ 
++/// A mouse reading for one poll: the buttons held down (virtual keys
++/// 0x01-0x06, below the keyboard scan's range) and the cursor's movement
++/// since the previous poll, pixels, right and down positive.
++#[derive(Clone, Debug, Default, PartialEq)]
++struct MouseState {
++    buttons: Vec<u8>,
++    dx: f32,
++    dy: f32,
++}
++
+ /// One key held down: scan code (0xE0xx when extended), character, key.
+ #[repr(C)]
+ #[derive(Clone, Copy, Debug, Default, PartialEq)]
+@@ -263,36 +317,51 @@
+     fn pad(&mut self, slot: usize) -> Option<PadState>;
+     /// Keys held down; none while the title's window lacks focus.
+     fn keys(&mut self) -> Vec<KeyState>;
++    /// Mouse buttons held and cursor movement since the last call. Buttons
++    /// read while the window has focus; the position is tracked (and the
++    /// cursor sprung back to the window's centre) only while mouse aim is
++    /// enabled, so a disabled aim never fights the desktop for the cursor.
++    fn mouse(&mut self, aim: bool) -> MouseState {
++        let _ = aim;
++        MouseState::default()
++    }
+     /// Motor speeds: low frequency (left), high frequency (right).
+     fn rumble(&mut self, slot: usize, low: u16, high: u16);
+ }
+ 
+-fn fallback(keys: &[KeyState]) -> PadState {
+-    fallback_with(&mapping(), keys)
++fn fallback(keys: &[KeyState], mouse: &MouseState) -> PadState {
++    fallback_with(&mapping(), keys, mouse)
+ }
+ 
+-/// The stand-in pad as one mapping sees it: a held key lights every
+-/// button bound to it; opposing stick keys cancel.
+-fn fallback_with(map: &Mapping, keys: &[KeyState]) -> PadState {
+-    let on = |vk: u8| {
+-        if vk != 0 && keys.iter().any(|k| k.virtual_key == vk) {
+-            1.0
+-        } else {
+-            0.0
+-        }
++/// The stand-in pad as one mapping sees it: a held key or mouse button
++/// lights every button bound to it; opposing stick keys cancel; mouse
++/// motion rides on top of the right stick when aim is on.
++fn fallback_with(map: &Mapping, keys: &[KeyState], mouse: &MouseState) -> PadState {
++    let lit = |vk: u8| {
++        vk != 0
++            && (keys.iter().any(|k| k.virtual_key == vk) || mouse.buttons.contains(&vk))
+     };
++    let on = |vk: u8| f32::from(lit(vk));
++    let aim = |delta: f32| (delta * map.mouse_sensitivity).clamp(-1.0, 1.0);
++    let mut right_x = on(map.right_right) - on(map.right_left);
++    let mut right_y = on(map.right_up) - on(map.right_down);
++    if map.mouse_aim {
++        right_x = (right_x + aim(mouse.dx)).clamp(-1.0, 1.0);
++        // Down on the desktop is down on the stick; the pad's y grows up.
++        right_y = (right_y + aim(-mouse.dy)).clamp(-1.0, 1.0);
++    }
+     PadState {
+         buttons: map
+             .buttons
+             .iter()
+-            .filter(|(vk, _)| on(*vk) != 0.0)
++            .filter(|(vk, _)| lit(*vk))
+             .fold(0, |all, (_, bit)| all | bit),
+         left_trigger: on(map.left_trigger),
+         right_trigger: on(map.right_trigger),
+         left_x: on(map.left_right) - on(map.left_left),
+         left_y: on(map.left_up) - on(map.left_down),
+-        right_x: on(map.right_right) - on(map.right_left),
+-        right_y: on(map.right_up) - on(map.right_down),
++        right_x,
++        right_y,
+     }
+ }
+ 
+@@ -680,12 +749,15 @@
+ 
+     /// Reads the host once; device callbacks run on the calling thread.
+     fn poll(&self) {
+-        let (pads, keys) = {
++        let (pads, keys, mouse) = {
+             let mut source = lock(&self.source);
+             let pads: [_; PADS] = std::array::from_fn(|slot| source.pad(slot));
+-            (pads, source.keys())
++            let aim = mapping().mouse_aim;
++            (pads, source.keys(), source.mouse(aim))
+         };
+-        let events = self.state().poll(&self.devices, self.one_pad, pads, keys);
++        let events = self
++            .state()
++            .poll(&self.devices, self.one_pad, pads, keys, &mouse);
+         self.deliver(events);
+     }
+ 
+@@ -731,11 +803,15 @@
+         one_pad: bool,
+         pads: [Option<PadState>; PADS],
+         keys: Vec<KeyState>,
++        mouse: &MouseState,
+     ) -> Vec<Event> {
+         let now = now();
+         let mut events = std::mem::take(&mut self.pending);
+         if one_pad {
+-            let pad = pads.into_iter().flatten().fold(fallback(&keys), merged);
++            let pad = pads
++                .into_iter()
++                .flatten()
++                .fold(fallback(&keys, mouse), merged);
+             self.update(devices, FALLBACK, Some(Value::Pad(pad)), now, &mut events);
+             self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);
+             return events;
+@@ -744,7 +820,7 @@
+         for (slot, pad) in pads.into_iter().enumerate() {
+             self.update(devices, slot, pad.map(Value::Pad), now, &mut events);
+         }
+-        let fallback = (!any_pad).then(|| Value::Pad(fallback(&keys)));
++        let fallback = (!any_pad).then(|| Value::Pad(fallback(&keys, mouse)));
+         self.update(devices, FALLBACK, fallback, now, &mut events);
+         self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);
+         events
+@@ -1369,9 +1445,11 @@
+ mod host {
+     use std::time::{Duration, Instant};
+ 
++    use windows_sys::Win32::Foundation::{POINT, RECT};
++    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+-        GetAsyncKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW,
++        GetAsyncKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, ReleaseCapture, SetCapture,
+     };
+     use windows_sys::Win32::UI::Input::XboxController::{
+         XINPUT_GAMEPAD, XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_BACK,
+@@ -1382,7 +1460,7 @@
+         XInputSetState,
+     };
+     use windows_sys::Win32::UI::WindowsAndMessaging::{
+-        GetForegroundWindow, GetWindowThreadProcessId,
++        GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId, SetCursorPos,
+     };
+ 
+     use super::*;
+@@ -1427,6 +1505,29 @@
+     #[derive(Default)]
+     pub(super) struct Host {
+         empty_until: [Option<Instant>; PADS],
++        /// The cursor as the last poll left it, screen pixels.
++        cursor: Option<(i32, i32)>,
++        /// Whether the Windows capture that Xwayland trades for a real
++        /// pointer lock is ours right now.
++        grabbed: bool,
++        /// Capture attempts, so a failing cross-thread grab retries at
++        /// about two a second instead of every poll.
++        grab_tries: u32,
++    }
++
++    impl Host {
++        /// Gives the cursor back: without the capture Wine drops the X
++        /// grab, KWin lifts the lock, and the desktop owns its pointer
++        /// again so menus and the rest of the desktop stay usable.
++        fn drop_grab(&mut self) {
++            if self.grabbed {
++                // SAFETY: plain call; with no capture held it is a no-op.
++                unsafe { ReleaseCapture() };
++                self.grabbed = false;
++                tracing::info!("mouse aim: released the pointer");
++            }
++            self.grab_tries = 0;
++        }
+     }
+ 
+     impl Source for Host {
+@@ -1499,6 +1600,78 @@
+                 .collect()
+         }
+ 
++        fn mouse(&mut self, aim: bool) -> MouseState {
++            let mut m = MouseState::default();
++            if !focused() {
++                self.drop_grab();
++                self.cursor = None;
++                return m;
++            }
++            // The five buttons live below the keyboard scan's range, as
++            // virtual keys the mapping holds directly.
++            for vk in [0x01u8, 0x02, 0x04, 0x05, 0x06] {
++                // SAFETY: plain queries.
++                if unsafe { GetAsyncKeyState(i32::from(vk)) } < 0 {
++                    m.buttons.push(vk);
++                }
++            }
++            let mut pt = POINT { x: 0, y: 0 };
++            // SAFETY: room for the point.
++            if unsafe { GetCursorPos(&mut pt) } == 0 {
++                self.cursor = None;
++                return m;
++            }
++            if let Some((x, y)) = self.cursor {
++                m.dx = (pt.x - x) as f32;
++                m.dy = (pt.y - y) as f32;
++            }
++            // Aiming springs the cursor back to the window's centre after
++            // every read: the motion arrives as a delta however far the
++            // cursor had wandered, and a full lean never hits a screen
++            // edge. Without aim the desktop keeps the cursor; we only
++            // watch where it got to, so a menu click survives.
++            let hwnd = unsafe { GetForegroundWindow() };
++            let mut rc = RECT {
++                left: 0,
++                top: 0,
++                right: 0,
++                bottom: 0,
++            };
++            let mut corner = POINT { x: 0, y: 0 };
++            // SAFETY: plain queries; a dead window just fails them.
++            let centred = aim
++                && unsafe { GetClientRect(hwnd, &mut rc) } != 0
++                && unsafe { ClientToScreen(hwnd, &mut corner) } != 0
++                && unsafe { SetCursorPos(corner.x + rc.right / 2, corner.y + rc.bottom / 2) } != 0;
++            // Wayland honors a cursor warp only behind a pointer lock,
++            // and Xwayland asks for that lock only while an X client
++            // holds the pointer: taking the Windows capture makes Wine
++            // grab on X, KWin lock the pointer, and the spring-back
++            // above move the motion stream instead of a shadow of it.
++            if aim && !self.grabbed {
++                self.grab_tries += 1;
++                if self.grab_tries % 64 == 1 {
++                    // SAFETY: a plain capture of the focused title
++                    // window; a cross-thread refusal gives null back.
++                    let got = unsafe { SetCapture(hwnd) };
++                    self.grabbed = got as usize != 0;
++                    tracing::info!(
++                        grabbed = self.grabbed,
++                        got = got as usize,
++                        "mouse aim: capture attempt (X grab -> Wayland lock)"
++                    );
++                }
++            } else if !aim {
++                self.drop_grab();
++            }
++            self.cursor = if centred {
++                Some((corner.x + rc.right / 2, corner.y + rc.bottom / 2))
++            } else {
++                Some((pt.x, pt.y))
++            };
++            m
++        }
++
+         fn rumble(&mut self, slot: usize, low: u16, high: u16) {
+             let speeds = XINPUT_VIBRATION {
+                 wLeftMotorSpeed: low,
+@@ -2061,6 +2234,71 @@
+         assert_eq!(key_vk("nope"), None);
+     }
+ 
++    /// The stand-in pad with the mouse at rest: the keyboard-only view.
++    fn stand_in(map: &Mapping, keys: &[KeyState]) -> PadState {
++        fallback_with(map, keys, &MouseState::default())
++    }
++
++    #[test]
++    fn the_mouse_rides_the_right_stick_and_the_options_rule_it() {
++        let map = Mapping::default(); // aim on, ten pixels to a full lean
++        assert!(map.mouse_aim);
++        assert_eq!(map.mouse_sensitivity, 0.1);
++        // A drag right leans the stick right; up on screen is up on the pad.
++        assert_eq!(
++            fallback_with(&map, &[], &MouseState { dx: 10.0, ..Default::default() }).right_x,
++            1.0
++        );
++        assert_eq!(
++            fallback_with(&map, &[], &MouseState { dy: -5.0, ..Default::default() }).right_y,
++            0.5
++        );
++        // Motion adds to the keys and clamps with them, never past a lean.
++        assert_eq!(
++            fallback_with(&map, &[key(b'L')], &MouseState { dx: 50.0, ..Default::default() })
++                .right_x,
++            1.0
++        );
++        assert_eq!(
++            fallback_with(&map, &[key(b'J')], &MouseState { dx: 10.0, ..Default::default() })
++                .right_x,
++            0.0
++        );
++        // A mouse button lights every action wearing it, keys included.
++        let (bound, warns) = Mapping::load("A = MouseLeft\nB = MouseLeft Space\n");
++        assert!(warns.is_empty(), "{warns:?}");
++        assert_eq!(
++            fallback_with(
++                &bound,
++                &[],
++                &MouseState {
++                    buttons: vec![0x01],
++                    ..Default::default()
++                }
++            )
++            .buttons,
++            A | B
++        );
++        // The options rule it: aim off keeps the stick for the keys alone,
++        // the sensitivity scales the lean.
++        let (off, _) = Mapping::load("MouseAim = off\n");
++        assert_eq!(
++            fallback_with(&off, &[], &MouseState { dx: 10.0, ..Default::default() }).right_x,
++            0.0
++        );
++        let (fine, _) = Mapping::load("MouseSensitivity = 0.05\n");
++        assert_eq!(
++            fallback_with(&fine, &[], &MouseState { dx: 10.0, ..Default::default() }).right_x,
++            0.5
++        );
++        // Mouse buttons are names too, in every spelling.
++        assert_eq!(key_vk("MouseLeft"), Some(0x01));
++        assert_eq!(key_vk("mbutton2"), Some(0x02));
++        assert_eq!(key_vk("MB3"), Some(0x04));
++        assert_eq!(key_vk("mouseback"), Some(0x05));
++        assert_eq!(key_vk("mouseforward"), Some(0x06));
++    }
++
+     #[test]
+     fn conf_lines_override_defaults_and_nonsense_keeps_them() {
+         let (map, warns) =
+@@ -2068,15 +2306,15 @@
+         // "Bogus" is no action, "Wat" is no key; both warn, nothing else.
+         assert_eq!(warns.len(), 2, "{warns:?}");
+         // A takes K and now; the default Enter binds nothing anymore.
+-        assert_eq!(fallback_with(&map, &[key(b'K')]).buttons, A);
+-        assert_eq!(fallback_with(&map, &[key(0x0D)]).buttons, 0);
++        assert_eq!(stand_in(&map, &[key(b'K')]).buttons, A);
++        assert_eq!(stand_in(&map, &[key(0x0D)]).buttons, 0);
+         // An unmapped action keeps its default (Y is still the Y key).
+-        assert_eq!(fallback_with(&map, &[key(b'Y')]).buttons, Y);
++        assert_eq!(stand_in(&map, &[key(b'Y')]).buttons, Y);
+         // The stick took the arrow key; the trigger line unbound C.
+-        assert_eq!(fallback_with(&map, &[key(0x26)]).left_y, 1.0);
+-        assert_eq!(fallback_with(&map, &[key(b'W')]).left_y, 0.0);
+-        assert_eq!(fallback_with(&map, &[key(b'C')]).right_trigger, 0.0);
+-        assert_eq!(fallback_with(&map, &[key(b'Z')]).left_trigger, 1.0);
++        assert_eq!(stand_in(&map, &[key(0x26)]).left_y, 1.0);
++        assert_eq!(stand_in(&map, &[key(b'W')]).left_y, 0.0);
++        assert_eq!(stand_in(&map, &[key(b'C')]).right_trigger, 0.0);
++        assert_eq!(stand_in(&map, &[key(b'Z')]).left_trigger, 1.0);
+     }
+ 
+     #[test]
+@@ -2092,15 +2330,15 @@
+             checked: None,
+         };
+         let at = Instant::now();
+-        assert_eq!(fallback_with(live.get(at), &[key(b'K')]).buttons, A);
+-        assert_eq!(fallback_with(live.get(at), &[key(0x0D)]).buttons, 0);
++        assert_eq!(stand_in(live.get(at), &[key(b'K')]).buttons, A);
++        assert_eq!(stand_in(live.get(at), &[key(0x0D)]).buttons, 0);
+         std::fs::write(&path, "A = L\n").unwrap();
+         // inside the recheck second, the file is not looked at again
+-        assert_eq!(fallback_with(live.get(at), &[key(b'K')]).buttons, A);
++        assert_eq!(stand_in(live.get(at), &[key(b'K')]).buttons, A);
+         // past it, the new file is in effect
+         let later = at + RECHECK * 2;
+-        assert_eq!(fallback_with(live.get(later), &[key(b'L')]).buttons, A);
+-        assert_eq!(fallback_with(live.get(later), &[key(b'K')]).buttons, 0);
++        assert_eq!(stand_in(live.get(later), &[key(b'L')]).buttons, A);
++        assert_eq!(stand_in(live.get(later), &[key(b'K')]).buttons, 0);
+         std::fs::remove_dir_all(&dir).ok();
+     }
+ }
+--- a/crates/victory-hle/Cargo.toml
++++ b/crates/victory-hle/Cargo.toml
+@@ -20,6 +20,7 @@
+ windows-sys = { workspace = true, features = [
+     "Win32_Foundation",
+     "Win32_Globalization",
++    "Win32_Graphics_Gdi",
+     "Win32_Media",
+     "Win32_Security",
+     "Win32_Security_Cryptography",

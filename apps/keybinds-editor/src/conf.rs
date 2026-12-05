@@ -97,10 +97,48 @@ pub fn set_binding(text: &mut String, action: &str, keys: &[&str]) {
         kept.push(line);
     }
     let mut out = kept.join("\n");
-    if !text.ends_with('\n') || !out.ends_with('\n') {
+    // `lines()` ate every newline and `join` puts them only between, so
+    // the round trip ends wherever the file did.
+    if text.ends_with('\n') || !out.ends_with('\n') {
         out.push('\n');
     }
     *text = out;
+}
+
+/// The value of an option line (`Mouse`, `MouseSensitivity`), as written;
+/// `None` when the file stays silent and the runtime default speaks.
+pub fn option(text: &str, name: &str) -> Option<String> {
+    bound_keys(text, name).into_iter().next()
+}
+
+/// Rewrites an option line to one value, through the same machinery the
+/// actions use: the line goes where it goes, duplicates go away.
+pub fn set_option(text: &mut String, name: &str, value: &str) {
+    set_binding(text, name, &[value]);
+}
+
+/// Whether the file names its keys by their marks (`Layout = azerty`).
+pub fn is_azerty(text: &str) -> bool {
+    option(text, "Layout").is_some_and(|v| {
+        matches!(v.trim().to_ascii_lowercase().as_str(), "azerty" | "fr" | "be")
+    })
+}
+
+/// The captured key's name as the file writes it: a file speaking AZERTY
+/// marks names the pressed key by the letter printed there. The US places
+/// and the AZERTY marks part ways at exactly four letters, and this swap
+/// is its own inverse.
+pub fn marked(azerty: bool, name: &'static str) -> &'static str {
+    if !azerty {
+        return name;
+    }
+    match name {
+        "A" => "Q",
+        "Q" => "A",
+        "W" => "Z",
+        "Z" => "W",
+        other => other,
+    }
 }
 
 /// The actions that light up when this key goes down; names compare as
@@ -169,5 +207,47 @@ mod tests {
         let text = "# A = Enter\nB = Backspace\n";
         assert!(bound_keys(text, "A").is_empty());
         assert!(actions_for_key(text, "Enter").is_empty());
+    }
+
+    #[test]
+    fn the_mouse_options_round_trip() {
+        let mut text = "A = K\n".to_owned();
+        assert_eq!(option(&text, "Mouse"), None); // absent: the default speaks
+        set_option(&mut text, "Mouse", "off");
+        set_option(&mut text, "MouseSensitivity", "0.25");
+        assert_eq!(option(&text, "Mouse").as_deref(), Some("off"));
+        assert_eq!(option(&text, "MouseSensitivity").as_deref(), Some("0.25"));
+        set_option(&mut text, "Mouse", "on");
+        assert_eq!(option(&text, "Mouse").as_deref(), Some("on"));
+        // exactly one line each, the bindings untouched
+        assert_eq!(text.matches("Mouse =").count(), 1);
+        assert_eq!(text.matches("MouseSensitivity =").count(), 1);
+        assert_eq!(bound_keys(&text, "A"), ["K"]);
+    }
+
+    #[test]
+    fn several_keys_share_one_action_line() {
+        let mut text = "A = Enter\n".to_owned();
+        set_binding(&mut text, "A", &["Enter", "MouseLeft"]);
+        assert_eq!(text, "A = Enter MouseLeft\n");
+        assert_eq!(bound_keys(&text, "A"), ["Enter", "MouseLeft"]);
+        // and one key may shine on several actions at once
+        set_binding(&mut text, "B", &["MouseLeft"]);
+        assert_eq!(actions_for_key(&text, "MouseLeft"), ["A", "B"]);
+    }
+
+    #[test]
+    fn the_azerty_layout_renames_four_letters() {
+        assert!(is_azerty("Layout = fr\n"));
+        assert!(!is_azerty("Layout = us\nMouse = on\n"));
+        assert!(!is_azerty(""));
+        assert_eq!(marked(true, "W"), "Z");
+        assert_eq!(marked(true, "A"), "Q");
+        assert_eq!(marked(false, "W"), "W");
+        assert_eq!(marked(true, "Space"), "Space");
+        // a layout written by the option machinery reads back as azerty
+        let mut text = String::new();
+        set_option(&mut text, "Layout", "azerty");
+        assert!(is_azerty(&text));
     }
 }
