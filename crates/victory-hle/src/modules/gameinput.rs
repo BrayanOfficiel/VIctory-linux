@@ -84,9 +84,35 @@ const FALLBACK_BUTTONS: [(u8, u32); 14] = [
     (b'H', RIGHT_STICK),
 ];
 
+/// The print layout `keybinds.conf`'s `Layout =` names its keys in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Layout {
+    /// A letter names the key at the US place of that letter, upstream's
+    /// own way (`VICTORY_PAD_KEYS`, `FALLBACK_BUTTONS`).
+    #[default]
+    Us,
+    /// A letter names the key MARKED with it, however the pad's tables
+    /// would say the key sits: the marked-Z key forward on an AZERTY
+    /// board. The two spellings part ways at exactly four letters.
+    Azerty,
+}
+
+/// The US place of the marked letter `letter` on an AZERTY board (and its
+    /// own inverse: marked A sits where US prints Q, and the other way).
+fn azerty_place(letter: u8) -> u8 {
+    match letter {
+        b'A' => b'Q',
+        b'Q' => b'A',
+        b'W' => b'Z',
+        b'Z' => b'W',
+        other => other,
+    }
+}
+
 /// A keyboard key or mouse button by name, as `keybinds.conf` and
 /// `VICTORY_KEYS` spell it: a letter or digit, or `Enter`, `Esc`, `Tab`,
-/// `Backspace`, `Space`, an arrow, `Shift`, `Ctrl`, `Alt`, `Home`, `End`,
+/// `Backspace`, `Space`, an arrow, `Shift`, `Ctrl`, `Alt` — which bind both
+/// hands — their `L`/`R` prefixes for one hand alone, `Home`, `End`,
 /// `PageUp`, `PageDown`, `Insert`, `Delete`, `Menu`, `F1` to `F12`, or a
 /// mouse button (`MouseLeft` `MouseRight` `MouseMiddle` `MouseButton4`
 /// `MouseButton5`). Mouse buttons take Windows virtual-key codes 0x01-0x06,
@@ -114,8 +140,14 @@ fn key_vk(name: &str) -> Option<u8> {
         "left" => 0x25,
         "right" => 0x27,
         "shift" => 0x10,
+        "lshift" => 0xA0,
+        "rshift" => 0xA1,
         "ctrl" => 0x11,
+        "lctrl" => 0xA2,
+        "rctrl" => 0xA3,
         "alt" => 0x12,
+        "lalt" => 0xA4,
+        "ralt" => 0xA5,
         "home" => 0x24,
         "end" => 0x23,
         "pageup" | "pgup" => 0x21,
@@ -157,6 +189,11 @@ struct Mapping {
     mouse_aim: bool,
     /// Stick deflection per pixel of cursor movement between two polls.
     mouse_sensitivity: f32,
+    /// Mouse motion's smoothing: milliseconds of chase on the delivered
+    /// counts, the rest carried to the next poll. 0: motion raw.
+    mouse_smoothing: f32,
+    /// The layout the file's key names follow (`Layout =`).
+    layout: Layout,
     /// Trigger smoothing: the exponential chase of a tapped key, so a
     /// partially pressed trigger reads as a partial pull. `rise` and
     /// `fall` are time constants in seconds, and `snap` a margin
@@ -187,9 +224,53 @@ impl Default for Mapping {
             right_right: one(b'L'),
             mouse_aim: true,
             mouse_sensitivity: 0.1,
+            mouse_smoothing: 0.0,
+            layout: Layout::Us,
             left_smooth: Smoothing::default(),
             right_smooth: Smoothing::default(),
         }
+    }
+}
+
+/// Mouse motion's trail, `MouseSmoothing`'s half: delivered counts chase
+/// the raw ones at the file's milliseconds, what is left over rides to the
+/// next poll so the motion is spread across frames and never lost.
+#[derive(Default)]
+struct MouseDrain {
+    rest_x: f32,
+    rest_y: f32,
+    last: u64,
+    primed: bool,
+}
+
+impl MouseDrain {
+    /// `dt` microseconds since the last call, `tau` the chase in ms.
+    fn step(&mut self, dx: f32, dy: f32, now: u64, tau: f32) -> (f32, f32) {
+        let dt = if self.primed { now.saturating_sub(self.last).min(200_000) } else { 0 };
+        self.last = now;
+        self.primed = true;
+        if tau <= 0.0 {
+            self.rest_x = 0.0;
+            self.rest_y = 0.0;
+            return (dx, dy);
+        }
+        self.rest_x += dx;
+        self.rest_y += dy;
+        if dt == 0 {
+            return (0.0, 0.0); // the first poll, or two callers in one instant
+        }
+        let k = 1.0 - (-(dt as f32 / 1000.0 / tau)).exp();
+        // The chase delivers whole counts; a remainder that no longer makes
+        // one is flushed, so the trail ends and nothing is hoarded.
+        let chase = |rest: f32| -> f32 {
+            let d = rest * k;
+            if d.abs() < 1.0 { rest.round() } else { d.round() }
+        };
+        let out_x = chase(self.rest_x);
+        let out_y = chase(self.rest_y);
+        self.rest_x -= out_x;
+        self.rest_y -= out_y;
+        (out_x, out_y)
     }
 }
 
@@ -265,6 +346,20 @@ impl Mapping {
     fn load(text: &str) -> (Self, Vec<String>) {
         let mut map = Self::default();
         let mut warns = Vec::new();
+        // The layout is read first, wherever its line sits: a file may say
+        // `Layout = azerty` at the end and still name keys by their marks.
+        for (at, line) in text.lines().enumerate() {
+            let line = line.split('#').next().unwrap_or("").trim();
+            let Some((action, keys)) = line.split_once('=') else { continue };
+            if !action.trim().eq_ignore_ascii_case("layout") {
+                continue;
+            }
+            match keys.trim().to_ascii_lowercase().as_str() {
+                "" | "us" | "qwerty" | "en" => map.layout = Layout::Us,
+                "azerty" | "fr" | "be" => map.layout = Layout::Azerty,
+                _ => warns.push(format!("line {}: not a known layout", at + 1)),
+            }
+        }
         for (at, line) in text.lines().enumerate() {
             let line = line.split('#').next().unwrap_or("").trim();
             if line.is_empty() {
@@ -298,6 +393,15 @@ impl Mapping {
                     }
                     continue;
                 }
+                "mousesmoothing" => {
+                    match keys.trim().parse::<f32>() {
+                        Ok(v) if (0.0..=1000.0).contains(&v) => map.mouse_smoothing = v,
+                        Ok(v) => warns.push(format!("line {}: {v} out of 0..=1000 ms", at + 1)),
+                        Err(_) => warns.push(format!("line {}: not a number", at + 1)),
+                    }
+                    continue;
+                }
+                "layout" => continue, // read before the loop
                 "ltsmoothing" | "rtsmoothing" => {
                     let slot = if action.trim().eq_ignore_ascii_case("ltsmoothing") {
                         &mut map.left_smooth
@@ -315,7 +419,22 @@ impl Mapping {
             let mut bound = Vec::new();
             for name in keys.split([' ', ',']).filter(|k| !k.trim().is_empty()) {
                 match key_vk(name.trim()) {
-                    Some(vk) => bound.push(vk),
+                    Some(vk) => {
+                        let vk = match map.layout {
+                            Layout::Us => vk,
+                            Layout::Azerty if vk.is_ascii_alphabetic() => azerty_place(vk),
+                            Layout::Azerty => vk,
+                        };
+                        // The scan sees modifiers per device; the generic
+                        // Windows codes name the pair and never arrive, so
+                        // a bare `Shift` binds both hands.
+                        match vk {
+                            0x10 => bound.extend([0xA0, 0xA1]),
+                            0x11 => bound.extend([0xA2, 0xA3]),
+                            0x12 => bound.extend([0xA4, 0xA5]),
+                            other => bound.push(other),
+                        }
+                    }
                     None => warns.push(format!("line {}: unknown key {}", at + 1, name.trim())),
                 }
             }
@@ -796,6 +915,8 @@ struct State {
     /// The keyboard stand-in's smoothed triggers, carried poll to poll.
     sm_left: Smoother,
     sm_right: Smoother,
+    /// And its smoothed mouse motion, likewise.
+    sm_mouse: MouseDrain,
 }
 
 pub struct Hub {
@@ -843,6 +964,7 @@ impl Hub {
                 running: Vec::new(),
                 sm_left: Smoother::default(),
                 sm_right: Smoother::default(),
+                sm_mouse: MouseDrain::default(),
             }),
             returned: Condvar::new(),
         }));
@@ -959,6 +1081,15 @@ impl State {
         }
         let fallback = (!any_pad).then(|| {
             let map = mapping();
+            let smoothed;
+            let mouse = if map.mouse_smoothing > 0.0 {
+                let (dx, dy) = self.sm_mouse.step(mouse.dx, mouse.dy, now, map.mouse_smoothing);
+                smoothed = MouseState { dx, dy, buttons: mouse.buttons.clone() };
+                &smoothed
+            } else {
+                self.sm_mouse = MouseDrain::default();
+                mouse
+            };
             let mut base = fallback_with(&map, &keys, mouse);
             base.left_trigger = self
                 .sm_left
@@ -1997,6 +2128,51 @@ mod tests {
             Smoothing::default(),
             "and keeps the default"
         );
+    }
+
+    #[test]
+    fn modifier_keys_bind_both_hands() {
+        assert_eq!(key_vk("lshift"), Some(0xA0));
+        assert_eq!(key_vk("RCTRL"), Some(0xA3));
+        let (m, w) = Mapping::load("A = Shift\nB = LCtrl\n");
+        assert!(w.is_empty(), "{w:?}");
+        let lit = |bit: u32| {
+            m.buttons.iter().filter(|(_, b)| *b == bit).map(|(k, _)| *k).collect::<Vec<_>>()
+        };
+        assert_eq!(lit(A), vec![0xA0, 0xA1], "a bare Shift names both hands");
+        assert_eq!(lit(B), vec![0xA2], "and LCtrl the left one only");
+    }
+
+    #[test]
+    fn an_azerty_layout_names_keys_by_their_letters() {
+        let (m, w) = Mapping::load("LeftStickUp = Z\nLayout = azerty\n");
+        assert!(w.is_empty(), "the layout line is read wherever it sits");
+        assert_eq!(m.left_up, vec![b'W'], "the marked-Z key sits at the US W place");
+        let (m, _w) = Mapping::load("Layout = fr\nLT = A\nRT = W\n");
+        assert_eq!(m.left_trigger, vec![b'Q'], "marked A at the US Q place");
+        assert_eq!(m.right_trigger, vec![b'Z'], "marked W at the US Z place");
+        let (m, w) = Mapping::load("Layout = dvorak\n");
+        assert_eq!(w.len(), 1, "an unknown layout warns");
+        assert_eq!(m.left_up, vec![b'W'], "and the names keep their US places");
+    }
+
+    #[test]
+    fn mouse_smoothing_spreads_without_losing() {
+        let (m, w) = Mapping::load("MouseSmoothing = 40\n");
+        assert!(w.is_empty() && m.mouse_smoothing == 40.0);
+        // A flick of 100 counts in one poll: the trail delivers it over the
+        // following polls, and all of it arrives.
+        let mut d = MouseDrain::default();
+        let (mut first, mut total) = (0.0f32, 0.0f32);
+        for i in 0..30 {
+            let (dx, _) = d.step(if i == 0 { 100.0 } else { 0.0 }, 0.0, i * 16_000, 40.0);
+            if i == 0 {
+                first = dx;
+            }
+            total += dx;
+        }
+        assert!(first < 60.0, "the flick does not land at once: {first}");
+        assert!((total - 100.0).abs() < 1.0, "but all of it arrives: {total}");
     }
 
     #[derive(Default)]

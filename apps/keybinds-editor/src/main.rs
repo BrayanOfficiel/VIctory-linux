@@ -95,6 +95,8 @@ struct Editor {
     selected: Option<&'static str>,
     /// The keys held down right now; every action wearing one lights.
     held: Vec<&'static str>,
+    /// The modifier state of the last frame, so a bare press is noticed.
+    mods: egui::Modifiers,
     /// Until this time, a click is the press that bound a mouse button and
     /// must not also toggle or drop the selection.
     just_bound: f64,
@@ -162,6 +164,7 @@ impl Editor {
             bg_tex,
             selected: None,
             held: Vec::new(),
+            mods: egui::Modifiers::NONE,
             just_bound: 0.0,
             smooth_open: None,
             sm_value: 0.0,
@@ -221,6 +224,13 @@ impl Editor {
         conf::option(&self.text, "MouseSensitivity")
             .and_then(|v| v.parse().ok())
             .unwrap_or(0.1)
+    }
+
+    /// The mouse trail's chase, `MouseSmoothing` in milliseconds.
+    fn mouse_smoothing(&self) -> f32 {
+        conf::option(&self.text, "MouseSmoothing")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0.0)
     }
 
     /// The key becomes the action's whole binding: the chip shows one
@@ -330,7 +340,7 @@ impl Editor {
                 .iter()
                 .filter_map(|e| {
                     if let egui::Event::Key { key, pressed, .. } = e {
-                        key_name(*key).map(|n| (n, *pressed))
+                        key_name(*key).map(|n| (conf::marked(conf::is_azerty(&self.text), n), *pressed))
                     } else {
                         None
                     }
@@ -650,7 +660,10 @@ impl eframe::App for Editor {
         // alongside are ignored. Pressed and released keys move in and
         // out of the held set, which is what lights the boxes.
         let listening = self.selected;
-        let (pressed_key, pressed_button, key_events) = ctx.input(|i| {
+        // A file written by marks names its keys by what the board prints;
+        // the captured US place becomes that letter for the whole frame.
+        let azerty = conf::is_azerty(&self.text);
+        let (pressed_key, pressed_button, key_events, mods) = ctx.input(|i| {
             let key = i.events.iter().find_map(|e| {
                 if let egui::Event::Key {
                     key,
@@ -659,7 +672,7 @@ impl eframe::App for Editor {
                     ..
                 } = e
                 {
-                    key_name(*key)
+                    key_name(*key).map(|n| conf::marked(azerty, n))
                 } else {
                     None
                 }
@@ -684,14 +697,46 @@ impl eframe::App for Editor {
                 .iter()
                 .filter_map(|e| {
                     if let egui::Event::Key { key, pressed, .. } = e {
-                        key_name(*key).map(|name| (name, *pressed))
+                        key_name(*key).map(|name| (conf::marked(azerty, name), *pressed))
+                    } else if let egui::Event::PointerButton { button, pressed, .. } = e {
+                        Some((mouse_name(*button), *pressed))
                     } else {
                         None
                     }
                 })
                 .collect();
-            (key, button.flatten(), events)
+            (key, button.flatten(), events, i.modifiers)
         });
+        // egui reports the modifier keys through `Modifiers` only, and never
+        // tells left from right: a bare press is the generic name, held
+        // under every spelling the file's tables take.
+        let mut mod_down = None;
+        let mods_table: [(&str, &[&str], bool, bool); 3] = [
+            ("Shift", &["Shift", "LShift", "RShift"], self.mods.shift, mods.shift),
+            ("Ctrl", &["Ctrl", "LCtrl", "RCtrl"], self.mods.ctrl, mods.ctrl),
+            ("Alt", &["Alt", "LAlt", "RAlt"], self.mods.alt, mods.alt),
+        ];
+        for (name, spellings, was, is) in mods_table {
+            if is == was {
+                continue;
+            }
+            if is {
+                if pressed_key.is_none() {
+                    mod_down = Some(name);
+                }
+                for a in spellings {
+                    if !self.held.contains(a) {
+                        self.held.push(a);
+                    }
+                }
+            } else {
+                for a in spellings {
+                    self.held.retain(|k| *k != *a);
+                }
+            }
+        }
+        self.mods = mods;
+        let pressed_key = pressed_key.or(mod_down);
         for (name, down) in key_events {
             if down {
                 if !self.held.contains(&name) {
@@ -742,8 +787,11 @@ impl eframe::App for Editor {
 
         let aim = self.aim_on();
         let mut sens = self.sensitivity();
+        let mut smooth = self.mouse_smoothing();
         let mut aim_clicked = false;
         let mut sens_wanted = None;
+        let mut smooth_wanted = None;
+        let mut layout_clicked = false;
 
         self.title_bar(ctx);
 
@@ -928,14 +976,32 @@ impl eframe::App for Editor {
                     pos2(rs.min.x, aim_rect.max.y + 8.0),
                     pos2(rs.max.x, aim_rect.max.y + 8.0 + h),
                 );
+                let smooth_rect = Rect::from_min_max(
+                    pos2(rs.min.x, sens_rect.max.y + 8.0),
+                    pos2(rs.max.x, sens_rect.max.y + 8.0 + h),
+                );
+                let layout_rect = Rect::from_min_max(
+                    pos2(rs.min.x, smooth_rect.max.y + 8.0),
+                    pos2(rs.max.x, smooth_rect.max.y + 8.0 + h),
+                );
                 let aim_resp = ui.interact(aim_rect, ui.id().with("aim-chip"), Sense::click());
                 let sens_resp = ui.interact(sens_rect, ui.id().with("sens-chip"), Sense::drag());
+                let smooth_resp =
+                    ui.interact(smooth_rect, ui.id().with("smooth-chip"), Sense::drag());
+                let layout_resp =
+                    ui.interact(layout_rect, ui.id().with("layout-chip"), Sense::click());
                 aim_clicked = aim_resp.clicked();
+                layout_clicked = layout_resp.clicked();
                 if sens_resp.dragged() {
                     sens = (sens + sens_resp.drag_delta().x * 0.005).clamp(0.01, 2.0);
                     sens_wanted = Some(sens);
                 }
+                if smooth_resp.dragged() {
+                    smooth = (smooth + smooth_resp.drag_delta().x * 2.0).clamp(0.0, 1000.0);
+                    smooth_wanted = Some(smooth);
+                }
                 let speed_text = format!("{sens:.2}");
+                let trail_text = format!("{smooth:.0} ms");
                 for (rect, resp, label, value, value_color) in [
                     (
                         aim_rect,
@@ -950,6 +1016,20 @@ impl eframe::App for Editor {
                         "Drag speed",
                         speed_text.as_str(),
                         GOLD,
+                    ),
+                    (
+                        smooth_rect,
+                        &smooth_resp,
+                        "Mouse trail",
+                        trail_text.as_str(),
+                        if smooth > 0.0 { GOLD } else { DIM },
+                    ),
+                    (
+                        layout_rect,
+                        &layout_resp,
+                        "Key names",
+                        if azerty { "azerty" } else { "us" },
+                        if azerty { CYAN } else { DIM },
                     ),
                 ] {
                     let hovered = resp.hovered();
@@ -1033,6 +1113,14 @@ impl eframe::App for Editor {
         if let Some(v) = sens_wanted {
             let v = (v * 100.0).round() / 100.0;
             conf::set_option(&mut self.text, "MouseSensitivity", &format!("{v:.2}"));
+            self.write();
+        }
+        if let Some(v) = smooth_wanted {
+            conf::set_option(&mut self.text, "MouseSmoothing", &format!("{}", v.round() as i32));
+            self.write();
+        }
+        if layout_clicked {
+            conf::set_option(&mut self.text, "Layout", if azerty { "us" } else { "azerty" });
             self.write();
         }
 

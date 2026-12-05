@@ -117,6 +117,30 @@ pub fn set_option(text: &mut String, name: &str, value: &str) {
     set_binding(text, name, &[value]);
 }
 
+/// Whether the file names its keys by their marks (`Layout = azerty`).
+pub fn is_azerty(text: &str) -> bool {
+    option(text, "Layout").is_some_and(|v| {
+        matches!(v.trim().to_ascii_lowercase().as_str(), "azerty" | "fr" | "be")
+    })
+}
+
+/// The captured key's name as the file writes it: a file speaking AZERTY
+/// marks names the pressed key by the letter printed there. The US places
+/// and the AZERTY marks part ways at exactly four letters, and this swap
+/// is its own inverse.
+pub fn marked(azerty: bool, name: &'static str) -> &'static str {
+    if !azerty {
+        return name;
+    }
+    match name {
+        "A" => "Q",
+        "Q" => "A",
+        "W" => "Z",
+        "Z" => "W",
+        other => other,
+    }
+}
+
 /// The actions that light up when this key goes down; names compare as
 /// `gameinput.rs` does, case-insensitively.
 pub fn actions_for_key(text: &str, key: &str) -> Vec<&'static str> {
@@ -210,5 +234,20 @@ mod tests {
         // and one key may shine on several actions at once
         set_binding(&mut text, "B", &["MouseLeft"]);
         assert_eq!(actions_for_key(&text, "MouseLeft"), ["A", "B"]);
+    }
+
+    #[test]
+    fn the_azerty_layout_renames_four_letters() {
+        assert!(is_azerty("Layout = fr\n"));
+        assert!(!is_azerty("Layout = us\nMouse = on\n"));
+        assert!(!is_azerty(""));
+        assert_eq!(marked(true, "W"), "Z");
+        assert_eq!(marked(true, "A"), "Q");
+        assert_eq!(marked(false, "W"), "W");
+        assert_eq!(marked(true, "Space"), "Space");
+        // a layout written by the option machinery reads back as azerty
+        let mut text = String::new();
+        set_option(&mut text, "Layout", "azerty");
+        assert!(is_azerty(&text));
     }
 }

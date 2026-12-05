@@ -210,7 +210,16 @@ the d-pad, Esc and Tab on Menu and View) live in `keybinds.conf`. Copy
 hands it to the game; `VICTORY_KEYBINDS` names another file, and one
 next to the executable works too), and edit it while the game runs:
 changes are picked up within a second, and a bad line only warns. A
-plugged-in gamepad always wins over the stand-in. `./run-editor.sh` draws
+key names its place on a US board by default; write `Layout = azerty`
+(a French or Belgian board) or `Layout = fr` and every letter names the
+key MARKED with it instead — on AZERTY, `LeftStickUp = Z` then means
+the key under the left index, marked Z. `Shift`, `Ctrl` and `Alt` bind
+both hands; `LShift`/`RShift`, `LCtrl`/`RCtrl`, `LAlt`/`RAlt` one each.
+While the window has focus the mouse rides the right stick; `Mouse =
+off` gives the cursor back to the desktop, `MouseSensitivity` (0.01 to
+2, 0.1 the stock feel) sets the lean per pixel, and `MouseSmoothing`
+(milliseconds) lets a flick glide instead of snap. A plugged-in gamepad
+always wins over the stand-in. `./run-editor.sh` draws
 the pad with a clickable box per binding: select one, press the key, the
 file is written and the running game re-reads it. The editor lives in
 `apps/keybinds-editor`, and every `keybinds.conf` stays in this folder.
