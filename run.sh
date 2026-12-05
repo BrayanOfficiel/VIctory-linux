@@ -281,6 +281,16 @@ if [[ "$build" == victory-neo ]]; then
     has() { [[ " ${*:2} " == *" $1 "* ]]; }
     options=()
     has --series-s "$@" || has --series-x "$@" || options+=(--series-s)
+    # `play` wipes the VICTORY_* of the environment (our file's name is not on
+    # its kept list), so the keybinds file goes in as a `--set`: the game reads
+    # it as a Windows path, hence the Z: on a host one.
+    if [[ -n "${VICTORY_KEYBINDS:-}" && " $* " != *"VICTORY_KEYBINDS"* ]]; then
+        case "$VICTORY_KEYBINDS" in
+            /*) kb="Z:$VICTORY_KEYBINDS" ;;
+            *) kb="$VICTORY_KEYBINDS" ;;
+        esac
+        options+=(--set "VICTORY_KEYBINDS=$kb")
+    fi
     if ! has --dlss "$@" && ! has --fsr "$@"; then
         options+=(--fsr quality)
         # VICTORY_FRAMEGEN: frames shown per drawn one, made by AMD FSR 3 (2; 0: none).
