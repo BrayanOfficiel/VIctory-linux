@@ -547,13 +547,13 @@
 +    let given = pad_keys();
 +    let mut state = fallback_seated(keys, &given, seat, native);
 +    // A tapped trigger key settles like an analog pull, where the file asks.
-+    if let Some(c) = conf() {
-+        if !(c.left_smooth.off() && c.right_smooth.off()) {
-+            let now = START.elapsed().as_micros() as u64;
-+            let mut steps = lock(&SMOOTH);
-+            state.left_trigger = steps[0].step(state.left_trigger > 0.5, now, &c.left_smooth);
-+            state.right_trigger = steps[1].step(state.right_trigger > 0.5, now, &c.right_smooth);
-+        }
++    if let Some(c) = conf()
++        && !(c.left_smooth.off() && c.right_smooth.off())
++    {
++        let now = START.elapsed().as_micros() as u64;
++        let mut steps = lock(&SMOOTH);
++        state.left_trigger = steps[0].step(state.left_trigger > 0.5, now, &c.left_smooth);
++        state.right_trigger = steps[1].step(state.right_trigger > 0.5, now, &c.right_smooth);
 +    }
 +    state
  }
@@ -564,7 +564,21 @@
  /// [`fallback_seated`] on foot, native mouse aiming off.
  #[cfg(test)]
  fn fallback_with(keys: &[KeyState], given: &[(u8, PadKey)]) -> PadState {
-@@ -410,7 +924,7 @@
+@@ -395,9 +909,10 @@
+ /// The stand-in pad for the keys held, `given` being the start's own keys
+ /// ([`parse_pad_keys`]), in the vehicle seat `seat`, with upstream's
+ /// [`NATIVE_BUTTONS`] where `native`. On foot, as a passenger and as a
+-/// pilot the keys are as given; in the driver's seat W and S are the
+-/// throttle and the brake (right and left trigger) and the left Shift and
+-/// Ctrl keys the left stick up and down, with no button of their own (the
++/// pilot the keys are as given; in the driver's seat W and S, and as well
++/// the keys `given` puts on the stick's forward places, are the throttle
++/// and the brake (right and left trigger), and the left Shift and Ctrl
++/// keys the left stick up and down, with no button of their own (the
+ /// tables' or given).
+ fn fallback_seated(keys: &[KeyState], given: &[(u8, PadKey)], seat: VehicleSeat, native: bool) -> PadState {
+     // What the tables name: a letter counts by where it is ([`pad_key`]), and
+@@ -410,7 +925,7 @@
          keys.iter().any(|k| match pad_key(k) {
              0 => k.virtual_key == vk,
              place => place == vk,
@@ -573,7 +587,7 @@
      };
      let given_key = |vk: u8| given.iter().any(|(k, _)| *k == vk);
      // A key the start gave a button is no longer what the tables say.
-@@ -456,14 +970,52 @@
+@@ -456,14 +971,58 @@
      };
      for (_, key) in given.iter().filter(|(vk, _)| !seat_key(*vk) && held(*vk)) {
          match key {
@@ -581,6 +595,12 @@
              PadKey::Button(bit) => pad.buttons |= bit,
              PadKey::LeftTrigger => pad.left_trigger = 1.0,
              PadKey::RightTrigger => pad.right_trigger = 1.0,
++            // In the driver's seat the stick's forward keys are the pedals.
++            // The tables' own W and S were put there above, and a key the
++            // word gave those places rides with them; the seat's tipping
++            // stays the Shift and Ctrl keys' alone.
++            PadKey::Axis(PadControl::LeftStickUp) if driving => pad.right_trigger = 1.0,
++            PadKey::Axis(PadControl::LeftStickDown) if driving => pad.left_trigger = 1.0,
 +            PadKey::Axis(control) => steer(&mut pad, *control),
          }
      }
@@ -626,7 +646,7 @@
  #[cfg(test)]
  fn fallback(keys: &[KeyState]) -> PadState {
      fallback_for_seat(keys, VehicleSeat::None, false)
-@@ -987,7 +1539,8 @@
+@@ -987,7 +1546,8 @@
                      native: self.native,
                      native_travel: source.native_travel(),
                  };
@@ -636,7 +656,7 @@
              }
              (pads, keys, mouse, overlay)
          };
-@@ -1190,6 +1743,10 @@
+@@ -1190,6 +1750,10 @@
  /// not).
  #[cfg(windows)]
  fn known_keys() -> Result<(), &'static str> {
@@ -647,7 +667,7 @@
      let bindings_set = std::env::var_os("VICTORY_MNK_BINDINGS").is_some();
      if stock_key_prompts_for(native_mouse_enabled(), bindings_set) {
          Ok(())
-@@ -1207,9 +1764,9 @@
+@@ -1207,9 +1771,9 @@
      let native = native_mouse_enabled();
      let given = pad_keys();
      let mouse = native || (look().is_some() && super::lifecycle::enabled("VICTORY_MOUSE_CAPTURE"));
@@ -659,7 +679,7 @@
      }
      sets
  }
-@@ -1406,12 +1963,21 @@
+@@ -1406,24 +1970,44 @@
      }
      for &(vk, key) in given.iter().filter(|(vk, _)| !seat_key(*vk)) {
          let control = match key {
@@ -667,6 +687,10 @@
              PadKey::Button(bit) => button_control(bit),
              PadKey::LeftTrigger => Some(C::LeftTrigger),
              PadKey::RightTrigger => Some(C::RightTrigger),
++            // The driver's seat puts the stick's forward keys on the pedals
++            // ([`fallback_seated`]); their pictures follow them there.
++            PadKey::Axis(C::LeftStickUp) if driving => Some(C::RightTrigger),
++            PadKey::Axis(C::LeftStickDown) if driving => Some(C::LeftTrigger),
 +            PadKey::Axis(control) => Some(control),
 +        };
 +        // The conf's mouse buttons show as the mouse's own pictures.
@@ -682,7 +706,30 @@
          }
      }
      if mouse {
-@@ -2174,7 +2740,7 @@
+-        // As `overlay_mouse_mapping` and `MouseLook::pad` have the buttons.
++        // As `overlay_mouse_mapping` and `MouseLook::pad` have the buttons,
++        // save the ones a binding claimed: they ride their own pictures.
+         let (left, right) = if native && driving {
+             (C::RightShoulder, C::LeftShoulder)
+         } else {
+             (C::RightTrigger, C::LeftTrigger)
+         };
+-        offer(left, PadInput::MouseLeft);
+-        offer(right, PadInput::MouseRight);
+-        offer(C::RightStick, PadInput::MouseMiddle);
++        if !given_key(0x01) {
++            offer(left, PadInput::MouseLeft);
++        }
++        if !given_key(0x02) {
++            offer(right, PadInput::MouseRight);
++        }
++        if !given_key(0x04) {
++            offer(C::RightStick, PadInput::MouseMiddle);
++        }
+         for stick in [C::RightStickUp, C::RightStickDown, C::RightStickLeft, C::RightStickRight] {
+             offer(stick, PadInput::MouseMove);
+         }
+@@ -2174,7 +2758,7 @@
  }
  
  pub fn native_mouse_enabled() -> bool {
@@ -691,7 +738,24 @@
  }
  
  pub fn mouse_captured() -> bool {
-@@ -2461,6 +3027,52 @@
+@@ -2211,7 +2795,16 @@
+     lmb: bool,
+     rmb: bool,
+     mmb: bool,
++    given: &[(u8, PadKey)],
+ ) -> (u32, f32, f32) {
++    // A mouse button the bindings claim presses its binding and nothing
++    // else ([`fallback_seated`] reads the pointer like any key): the
++    // mouse's own mapping steps off the claimed buttons, or one press
++    // would be two actions, a talk that aims into cover along with it.
++    let claimed = |vk: u8| given.iter().any(|(k, _)| *k == vk);
++    let lmb = lmb && !claimed(0x01);
++    let rmb = rmb && !claimed(0x02);
++    let mmb = mmb && !claimed(0x04);
+     let mmb_btn = if mmb { RIGHT_STICK } else { 0 };
+     if seat == VehicleSeat::Driver {
+         if wheel_active {
+@@ -2461,6 +3054,52 @@
      take_mouse_delta_at(block_addr, now())
  }
  
@@ -744,7 +808,7 @@
  fn take_mouse_delta_at(block_addr: usize, now_us: u64) -> (i32, i32) {
      if !mouse_captured() {
          RAW_DX.store(0, Ordering::Relaxed);
-@@ -2490,8 +3102,15 @@
+@@ -2490,8 +3129,15 @@
      {
          return (last_dx, last_dy);
      }
@@ -762,7 +826,122 @@
      *latch = (block_addr, now_us, dx, dy);
      (dx, dy)
  }
-@@ -4762,4 +5381,46 @@
+@@ -3118,7 +3764,7 @@
+                 let lmb = lmb_down && !super::SWALLOW_LMB.load(Ordering::Relaxed);
+                 let rmb = GetAsyncKeyState(i32::from(VK_RBUTTON)) < 0;
+                 let mmb = GetAsyncKeyState(i32::from(VK_MBUTTON)) < 0;
+-                super::overlay_mouse_mapping(seat, wheel_active, lmb, rmb, mmb)
++                super::overlay_mouse_mapping(seat, wheel_active, lmb, rmb, mmb, &super::pad_keys())
+             };
+             let wheel = {
+                 let mut ws = super::lock(&super::WHEEL_STATE);
+@@ -4082,7 +4728,7 @@
+         for seat in [VehicleSeat::None, VehicleSeat::Driver] {
+             for (lmb, rmb, mmb) in [(true, false, false), (false, true, false), (false, false, true)] {
+                 let (buttons, left_trigger, right_trigger) =
+-                    overlay_mouse_mapping(seat, false, lmb, rmb, mmb);
++                    overlay_mouse_mapping(seat, false, lmb, rmb, mmb, &[]);
+                 let held = PadState { buttons, left_trigger, right_trigger, ..still };
+                 assert!(counts(held, 0.0), "{seat:?} {lmb} {rmb} {mmb}");
+             }
+@@ -4614,6 +5260,65 @@
+     }
+ 
+     #[test]
++    fn the_driver_pedals_with_the_bound_forward_keys_too() {
++        // In the driver's seat the keys the bindings put on the stick's
++        // forward places ride the pedals, as the tables' W and S do up
++        // there; the seat's tipping stays the Shift and Ctrl keys' alone.
++        let bound = [
++            (b'K', PadKey::Axis(PadControl::LeftStickUp)),
++            (b'L', PadKey::Axis(PadControl::LeftStickDown)),
++        ];
++        let pedals = fallback_seated(&[key(b'K'), key(b'L')], &bound, VehicleSeat::Driver, false);
++        assert_eq!((pedals.right_trigger, pedals.left_trigger, pedals.left_y), (1.0, 1.0, 0.0));
++        // On foot and in a passenger's seat the same keys bend the stick.
++        let walk = fallback_seated(&[key(b'K')], &bound, VehicleSeat::None, false);
++        assert_eq!((walk.left_y, walk.right_trigger), (1.0, 0.0));
++        let back = fallback_seated(&[key(b'L')], &bound, VehicleSeat::Passenger, false);
++        assert_eq!((back.left_y, back.left_trigger), (-1.0, 0.0));
++    }
++
++    #[test]
++    fn a_bound_mouse_button_is_not_the_mouse_too() {
++        // A mouse button the bindings claim presses its binding alone; the
++        // mouse's own mapping steps off it, so one talk is not an aim into
++        // cover along with itself.
++        let talk = [(0x02u8, PadKey::Button(X))];
++        assert_eq!(
++            overlay_mouse_mapping(VehicleSeat::None, false, false, true, false, &talk),
++            (0, 0.0, 0.0)
++        );
++        // Unclaimed, the button is the mouse's aim again.
++        assert_eq!(
++            overlay_mouse_mapping(VehicleSeat::None, false, false, true, false, &[]),
++            (0, 1.0, 0.0)
++        );
++        // The driver's bumpers follow the same word, LMB and MMB included.
++        let taken =
++            [(0x01u8, PadKey::Button(A)), (0x02u8, PadKey::Button(B)), (0x04u8, PadKey::Button(Y))];
++        assert_eq!(overlay_mouse_mapping(VehicleSeat::Driver, false, true, true, true, &taken), (0, 0.0, 0.0));
++    }
++
++    #[test]
++    fn the_bound_forward_keys_show_on_their_pedals_when_driving() {
++        use super::{prompt_inputs, VehicleSeat};
++        use victory_core::pad::{PadControl as C, PadInput as I};
++        let bound = [
++            (b'W', PadKey::Button(A)),
++            (b'S', PadKey::Button(Y)),
++            (b'K', PadKey::Axis(PadControl::LeftStickUp)),
++            (b'L', PadKey::Axis(PadControl::LeftStickDown)),
++            (0x02u8, PadKey::Button(X)),
++        ];
++        let shown = prompt_inputs(&bound, true, true, VehicleSeat::Driver);
++        // W and S stand for A and Y here, and the seat's pedals read the keys
++        // the bindings put on the stick's forward places.
++        assert_eq!(shown.get(C::RightTrigger), Some(I::Key(b'K')));
++        assert_eq!(shown.get(C::LeftTrigger), Some(I::Key(b'L')));
++        // The claimed right button lends the mouse's picture no bumper.
++        assert_ne!(shown.get(C::LeftShoulder), Some(I::MouseRight));
++    }
++
++    #[test]
+     fn driver_vs_passenger_seat_remaps_throttle_pitch_and_mouse_buttons() {
+         let keys = vec![key(b'W'), key(b'F'), key(0x20), key(0xA0), key(0xA2)];
+         // On foot / passenger: W drives left_y, LShift/LCtrl press L3/R3.
+@@ -4643,25 +5348,25 @@
+ 
+         // Driver mouse buttons when wheel closed: RMB -> LB, LMB -> RB, MMB -> R3.
+         assert_eq!(
+-            overlay_mouse_mapping(VehicleSeat::Driver, false, true, true, true),
++            overlay_mouse_mapping(VehicleSeat::Driver, false, true, true, true, &[]),
+             (LEFT_SHOULDER | RIGHT_SHOULDER | RIGHT_STICK, 0.0, 0.0)
+         );
+         // Driver mouse buttons when wheel open: LB/RB and LT/RT stay unmapped.
+         assert_eq!(
+-            overlay_mouse_mapping(VehicleSeat::Driver, true, true, true, false),
++            overlay_mouse_mapping(VehicleSeat::Driver, true, true, true, false, &[]),
+             (0, 0.0, 0.0)
+         );
+         // Passenger / None / AircraftPilot keep RMB -> LT, LMB -> RT.
+         assert_eq!(
+-            overlay_mouse_mapping(VehicleSeat::Passenger, false, true, true, false),
++            overlay_mouse_mapping(VehicleSeat::Passenger, false, true, true, false, &[]),
+             (0, 1.0, 1.0)
+         );
+         assert_eq!(
+-            overlay_mouse_mapping(VehicleSeat::None, false, true, false, true),
++            overlay_mouse_mapping(VehicleSeat::None, false, true, false, true, &[]),
+             (RIGHT_STICK, 0.0, 1.0)
+         );
+         assert_eq!(
+-            overlay_mouse_mapping(VehicleSeat::AircraftPilot, false, true, true, true),
++            overlay_mouse_mapping(VehicleSeat::AircraftPilot, false, true, true, true, &[]),
+             (RIGHT_STICK, 1.0, 1.0)
+         );
+ 
+@@ -4762,4 +5467,46 @@
          assert_eq!((native.right_x, native.right_y), (0.0, 0.0), "{native:?}");
          assert_eq!(native.buttons, A);
      }
@@ -772,7 +951,7 @@
 +        let (c, w) = Conf::load("LeftStickRight = Shift\nRightStickLeft = RCtrl\n");
 +        assert!(w.is_empty(), "{w:?}");
 +        let given = |word: PadKey| -> Vec<u8> {
-+            c.given.iter().filter(|(_, k)| *k == &word).map(|(k, _)| *k).collect()
++            c.given.iter().filter(|(_, k)| *k == word).map(|(k, _)| *k).collect()
 +        };
 +        assert_eq!(
 +            given(conf_word(PadControl::LeftStickRight)),
@@ -790,9 +969,9 @@
 +    fn the_conf_can_name_keys_by_their_azerty_marks() {
 +        let (c, w) = Conf::load("Layout = azerty\nLeftStickUp = Z\nLeftStickLeft = A\n");
 +        assert!(w.is_empty(), "{w:?}");
-+        let up = c.given.iter().find(|(_, k)| *k == &conf_word(PadControl::LeftStickUp));
++        let up = c.given.iter().find(|(_, k)| *k == conf_word(PadControl::LeftStickUp));
 +        assert_eq!(up.map(|(vk, _)| *vk), Some(b'W'), "marked Z sits at the US W place");
-+        let left = c.given.iter().find(|(_, k)| *k == &conf_word(PadControl::LeftStickLeft));
++        let left = c.given.iter().find(|(_, k)| *k == conf_word(PadControl::LeftStickLeft));
 +        assert_eq!(left.map(|(vk, _)| *vk), Some(b'Q'), "marked A sits at the US Q place");
 +    }
 +
