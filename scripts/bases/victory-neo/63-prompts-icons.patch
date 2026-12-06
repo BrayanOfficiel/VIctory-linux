@@ -1,7 +1,8 @@
-diff -ruN a/crates/victory-core/src/pad.rs b/crates/victory-core/src/pad.rs
---- a/crates/victory-core/src/pad.rs	2026-12-06 17:12:03.780382937 +0100
-+++ b/crates/victory-core/src/pad.rs	2026-12-06 17:12:03.781887001 +0100
-@@ -120,13 +120,36 @@
+diff --git a/crates/victory-core/src/pad.rs b/crates/victory-core/src/pad.rs
+index 1420b81..1b45562 100644
+--- a/crates/victory-core/src/pad.rs
++++ b/crates/victory-core/src/pad.rs
+@@ -120,13 +120,36 @@ pub enum PadInput {
  
  /// The input shown for each control; `None` where nothing drives it.
  #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,7 +41,7 @@ diff -ruN a/crates/victory-core/src/pad.rs b/crates/victory-core/src/pad.rs
      }
  
      /// The stand-in gamepad's own keys ([`fallback_key`]).
-@@ -142,12 +165,12 @@
+@@ -142,12 +165,12 @@ impl PadInputs {
      /// What drives `control`.
      #[must_use]
      pub fn get(&self, control: PadControl) -> Option<PadInput> {
@@ -55,7 +56,7 @@ diff -ruN a/crates/victory-core/src/pad.rs b/crates/victory-core/src/pad.rs
              *slot = input;
          }
      }
-@@ -445,7 +468,12 @@
+@@ -445,7 +468,12 @@ impl PadWatch {
          let mut used = before.is_some_and(|before| pose.buttons & !before != 0);
          for (pulled, &value) in self.pulled.iter_mut().zip(&pose.triggers) {
              let was = *pulled;
@@ -69,7 +70,7 @@ diff -ruN a/crates/victory-core/src/pad.rs b/crates/victory-core/src/pad.rs
              used |= *pulled && !was;
          }
          for (pushed, &at) in self.pushed.iter_mut().zip(&pose.sticks) {
-@@ -645,7 +673,14 @@
+@@ -645,7 +673,14 @@ mod tests {
              ..PadPose::default()
          };
          assert_eq!(
@@ -85,7 +86,7 @@ diff -ruN a/crates/victory-core/src/pad.rs b/crates/victory-core/src/pad.rs
              [false, true, false, false, false, true]
          );
      }
-@@ -659,7 +694,12 @@
+@@ -659,7 +694,12 @@ mod tests {
              [true, false, false]
          );
          assert_eq!(
@@ -99,10 +100,560 @@ diff -ruN a/crates/victory-core/src/pad.rs b/crates/victory-core/src/pad.rs
              [true, false, true, false]
          );
      }
-diff -ruN a/crates/victory-game/src/prompts/font.rs b/crates/victory-game/src/prompts/font.rs
---- a/crates/victory-game/src/prompts/font.rs	2026-12-06 17:12:03.780167087 +0100
-+++ b/crates/victory-game/src/prompts/font.rs	1970-01-01 01:00:00.000000000 +0100
-@@ -1,349 +0,0 @@
+diff --git a/crates/victory-game/assets/OFL.txt b/crates/victory-game/assets/OFL.txt
+new file mode 100644
+index 0000000..9b2ca37
+--- /dev/null
++++ b/crates/victory-game/assets/OFL.txt
+@@ -0,0 +1,92 @@
++Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
++
++This Font Software is licensed under the SIL Open Font License, Version 1.1.
++This license is copied below, and is also available with a FAQ at:
++http://scripts.sil.org/OFL
++
++-----------------------------------------------------------
++SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
++-----------------------------------------------------------
++
++PREAMBLE
++The goals of the Open Font License (OFL) are to stimulate worldwide
++development of collaborative font projects, to support the font creation
++efforts of academic and linguistic communities, and to provide a free and
++open framework in which fonts may be shared and improved in partnership
++with others.
++
++The OFL allows the licensed fonts to be used, studied, modified and
++redistributed freely as long as they are not sold by themselves. The
++fonts, including any derivative works, can be bundled, embedded,
++redistributed and/or sold with any software provided that any reserved
++names are not used by derivative works. The fonts and derivatives,
++however, cannot be released under any other type of license. The
++requirement for fonts to remain under this license does not apply
++to any document created using the fonts or their derivatives.
++
++DEFINITIONS
++"Font Software" refers to the set of files released by the Copyright
++Holder(s) under this license and clearly marked as such. This may
++include source files, build scripts and documentation.
++
++"Reserved Font Name" refers to any names specified as such after the
++copyright statement(s).
++
++"Original Version" refers to the collection of Font Software components as
++distributed by the Copyright Holder(s).
++
++"Modified Version" refers to any derivative made by adding to, deleting,
++or substituting -- in part or in whole -- any of the components of the
++Original Version, by changing formats or by porting the Font Software to a
++new environment.
++
++"Author" refers to any designer, engineer, programmer, technical
++writer or other person who contributed to the Font Software.
++
++PERMISSION AND CONDITIONS
++Permission is hereby granted, free of charge, to any person obtaining
++a copy of the Font Software, to use, study, copy, merge, embed, modify,
++redistribute, and sell modified and unmodified copies of the Font
++Software, subject to the following conditions:
++
++1) Neither the Font Software nor any of its individual components,
++in Original or Modified Versions, may be sold by itself.
++
++2) Original or Modified Versions of the Font Software may be bundled,
++redistributed and/or sold with any software, provided that each copy
++contains the above copyright notice and this license. These can be
++included either as stand-alone text files, human-readable headers or
++in the appropriate machine-readable metadata fields within text or
++binary files as long as those fields can be easily viewed by the user.
++
++3) No Modified Version of the Font Software may use the Reserved Font
++Name(s) unless explicit written permission is granted by the corresponding
++Copyright Holder. This restriction only applies to the primary font name as
++presented to the users.
++
++4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
++Software shall not be used to promote, endorse or advertise any
++Modified Version, except to acknowledge the contribution(s) of the
++Copyright Holder(s) and the Author(s) or with their explicit written
++permission.
++
++5) The Font Software, modified or unmodified, in part or in whole,
++must be distributed entirely under this license, and must not be
++distributed under any other license. The requirement for fonts to
++remain under this license does not apply to any document created
++using the Font Software.
++
++TERMINATION
++This license becomes null and void if any of the above conditions are
++not met.
++
++DISCLAIMER
++THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
++EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
++MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
++OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
++COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
++INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
++DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
++OTHER DEALINGS IN THE FONT SOFTWARE.
+diff --git a/crates/victory-game/assets/inter-display-bold.ttf b/crates/victory-game/assets/inter-display-bold.ttf
+new file mode 100644
+index 0000000000000000000000000000000000000000..e1dcd0ee1e832444d12df89db348c37b18ed9edf
+GIT binary patch
+literal 4748
+zcmZQzWME+6VQ64rW^izKadl(RXRu~q5Gr6`V36?-);B6_opy<VfzgA3fgvF|H?cq|
+zMX85@fysw~fx#y|u^6OIfPq0MgMop8BR!`wP5D5!8v_H=8wLj64;iV6DTW&r-!d>T
+zoMB*KFw4kDP2}IrXT!k2$il$DppubWQgMTecMbys;|c}_hDAB~$%$?%o>dGCOfwi5
+z7(#LrD+(A)7(5vm7&RCe7!>jnb5o@s8n!Vo2;5;{V9Y7VFE06C!f=*>K?vkN1+ZUO
+z7@Q`2J0BR&Z}XLbor3`c9>-2G0@2T{ogOl9{!3v0!0y1n$iU3N1QKOn0O?~t@K1<=
+zf&C`~Cj%$@2Z%nXEQrzosbSD$@L=Eqalt$=15U883Nr0sU}a!nHD)=>z`!sILNlFZ
+zILid`5d#M^0|NsS1IXu~Fjs)-3<~xQW>~;rpg0-oh69Z6AZ}t{U{PSb1oAlp532*C
+z2kTY_PF4+ueAe>}_N;Rl@>%XO<g+Yi$Y*`bV9&arA)iTzA)lq5!J4&(A)lp$A)j5H
+zA)oauLq6+o276XsC~d-!&uYQo#wyC7%esgmhjl3fC&<^VQy6$yTNyZ6g&E9PO&IK%
+z<rvgiPBD0~d}VNFb!4z&Im=+h@`1sgC5=Is<rRZHh|ONiu$jG>;Uzmi!)AufVE=$Z
+z6y#4424-*=i7>D*Sb)+70|z*?Eg7N|C;$J?z`$U@;HWs^|NsB5{~v()792LJ4C)MO
+z450YVW|+Wml;H=XETb8t4`Vaq9L80QCmCNc{$es<ie&0$+Q9UlS(-VTIiGnF^9JVE
+zEYd7CEHNy7EQ?t#vI?;pvZk@FVLiac!xqR^&9;Q?9NP~DE=G@k3Cus(9T=Dy*cpTw
+zWEqqh^cgG}>=~RH+!+`c6$KR;1r-HBSXtEA)L2y6lvz~KRN35AQPddBGF1ohO^rbU
+zqRb#QU=}+_R8&ye)R-BBfBX$#+VGEq(c#|#Mu!6q4hI|<9j;&hci_eiMu&z2j1Chf
+z{5w!kaG>GefrbV~2ZsX(8XO${C2&0W#qghjk%6%RL^e1y9Qf1V;85@Az<S_;!-56}
+zhXe<Qgue$I7C1O0G&nq1@YkV%`9T6GO>r_Xu&!pk#K6uVz`$V4sK}_utjH{^sII1_
+z&c?>h$;8dr!^Hh>b;jSzIr|yAjFjCpG(1#TFa6SEbp5xR$$D1No9^y6MGOqg4EYQU
+zEFV}eG4L};FeoxG7z-*Iv51PWv5Sg{iHfi&t123qnVP66E1JR>`Anf77+EJ&ckKH2
+z<=?+;jPm6zO(p;CFbbxXl%)N8&wA<dn#L9KOgy{h?|%6yEjBjyMOs*R8UrJP{r?xN
+zlUZLe$TBdnDycA;nh2>F8?lIqE2^m}D=~?R2pJohnJcofu`n~A{dZvdc1DM@>lwv2
+zN&Gu0y|s1Ul`H#Nw#qV^No@M}Qern_<ePVlk-Iy-FKe0j@AK2g|2|J>UiPh>feGXv
+z)>zg{3|tJt3=E2jAnyo?iZHP-8bdsy%vAgL6O+gTMvqOK{%!x~c<RxOoA=JLUfT9=
+z)03zFHg02N{`30vFHi{q3Yj^qml(Lgp(3aVh50PHf7zK1{B>aZ$$IJEkAKVm{r@-P
+z-w&9MYSv2(oX9%zS$O_xFfIEV1y()jKf~W8Ahn>-n8EsrK>=@Qm@0zY&dhT8-+@g#
+z80}B4W|ZD0{O^S1`nEmSZ|<9QnCahcrlOVqu1OqVjCuwNk(SqUiaP&&dG_?**VWyx
+z_U-)lY(B`gd<F(qe=L4sG-0Y_H2!z?Z#(OyzpI$Se(5ol{Oy72U|h_4iGi7c0hBu!
+z7ymm0N<XZZ7#JC>|G#1pVZFp42zI+E$dO{8;1yI96k%afdi3u%qf$mxWCo+jzi(n+
+zpQNUz=jNuf2>yQk@Dl?gIED&XFEQ{zLdnd`oKcaHQIU~dFrU%HJkNr$fU)rJB_`W{
+zbN@vjWxe#*)2YRoaoyjVKbx59pZ)`-Bv8zFuwDX{y~f~J$!9cSTFQFqw;4Ph*tWA?
+zVvqydAS@;(Zf0gK42nP#GjldJc4lQ}H8piHF;T&M#)IEP?WLvdMLshg{CAn1S=~e8
+z&#(XD?rO|zte5_JIbBXjxa`EV?Ux?Y5x+0hO`kpf+Atk)eO6oc-1{%6S_Atgj`b3Q
+zDA+DWF)?v9HB*qI7~xj9Fy5Dn&|zj`H2$~ypPyp3Jqt7IrN3-ivjW1G>oYz4rN^|%
+zczaRlHiN&upu7!A8GBe?G4L};gToh=Q^3iX*+|ILgb9*gnEsylcWB2BM!ORy8Etp&
+z{CD`|+B<jFuDNpuo<DZ~TmJ6tzZJU~1sIv%zGGzh_vhW)e}5slgyjzFB?ca-yNy7(
+zosCUdQBV+(&wZAEZEgRy;@=xama4wKs(*i2FO}b!HtlxBKL%!|+N|svh-+I|L9P{M
+zP{D95yRf1<8>6DQnHk*8#zy9-&h98X|L;X{)xUp?EY-FyVCS#VP(|^<$$ux4|NWn&
+z$0RY=;YcIg8|)B&u(GjUVh~`E1cyJwAMA{Zj7q3}30d*AwYQd0``@;IKNy+*ePZOR
+z>g}ug_ZjS^DL1VC?q%Zq`<<DgJ}bM9fsw)O{|lB+tgjf<85md<7)%w#!0FpWO<i3@
+z(8SElSb+gjY_W-oh>44X0*{4h@xMp^4l-&oFX?ZXQ`<N9pI6_%Rg8>`y6pcRa7?Kv
+znpn}<|L*R;BNB{!pQ}4F!abtomEsxgJ5Cq<XLy)Zl@aI~A}4Qrdd2mh42%rA3=AwU
+zz~wuGFeotzDhled?EYu_?+nW+Mvi|!ew(qJ0_D=2|1Vh0SucUgI#wkWaKaM-I~9}_
+z*;tq^?)vv;I-~BYzW!B=x-<U0k?8!okooi<zvk7eT9`NeF<tnzlYtRbUa^8oIvxfF
+zMMgz<eqm%1`TLd8|D%$JhPtcbOGfX146K*_YG;4!?EIL`boG}W$OW7X4D6u#Lk?9h
+z!VpDJUIS%1#+m;L7(LdDX$XsGi|=H#+Ag6bBCH{{p3(DP{=b!1_@w#yrT8zgUivGO
+zbR;?XND|YNzcPu36B7?7GCldF$E<5!?e1P}{^v5tRvrch)(+N74C0{Lk5N$^lEuwI
+z<p|6=9wzaB5{$7+RXvndJk?e(hW?Xf;`=w}qOyyUlAFqPre91q{#uq;S(RA+{cHH=
+zFQc_-rm1PB>A#~O^Fj4%4Wx`x6hsaZK_<h$Hy9KDN*PFq>q~xRjQ{(PNtb!)KS$jt
+zUEL^M#{GYy|AJj;#=yXG4_vP@7@IPhnVBmJDvC0)v9T)(nlVjQ^-=%xnx*@1g_^%6
+zv+g@)E!{{RMvixX?&-zpfyyu@P;JTb6;~;sj$8`N+Vk(z#EFc2dv-JOO`7!Y)9#5Y
+zR!p3<d^tD|y=9Erz5Cy?x1dts8>9H=FN_lZUVQod?<L5W>I@7_>mjKORK_c_3aT=#
+z|96Aw-y+6BP+`xq{T?IVYmiDW1_qWI)>jNN3=rRdngmL0qKcrr0LgP~?2Mv{q5(`w
+z$xTgp6<z<HwtiYR^If~&<cxnun0g*DUJjp{nO#4tW6{Uf;tRbQYZgZSd&~44WVZYN
+z7cARYUxCs*tCE_UsUjo=o2V%(n}TW;6E$U2s~~L?HWsG3oqrn{)%xqpr!H)1ZLREY
+z&B|;0cdz-w;+b#T=he+wH}OA%M9-_frb(44@x>1_qY_FQayqV7W$&)4TP4LTa-y~I
+zL@}rgvtnQXmm*vY{0t1jri_Y$#-hrCih`zs%8a5`OcNL@4<G(_pXr}7qvJc~#ed@7
+z|J%>#_@1feZyOT>BZJldS1f(3mq4v2ko(o)g@v*b8@r;gqNpOXv6(S6l$g@yf1SX=
+zsLVFCprpUIAh}EG-wQqFU4KKRnTq$e-*4^wDOPb~LT1P8s_J>cUd$Ok|1BtMc{*X{
+z+cpMBn%D?#LFs_YB|&f#N(|nFGB$(TqizH$bU`5pDx$=gy8gZVcczn(`|#9<9lZY@
+z2-GAkn8{?mqh!Lv#@?Tcy~<pt<aw35x|B&UHZVqiWz0TaaHu*w<3Gd2(5S|T6J|Vb
+z{N!HcTQt+X(#NL?)NlsH7K;@m?HDtff)n>-roz9PEWCdwvRq(dWcd4A8`QqE|Nnwz
+zHR~$|X$Ex$V^9sDre<nlW)3D{u4M-mplodFkQSN}$i>1)Y^IVG|ND+E=vm(Ua{8<n
+zP0M-~9PR(VvbcX@VZp?{;*_e&)Rf99iR}G#(@%+sZ|Er7o}RX?qGN-&*s1At`?DWZ
+zC#5tsr6gA|EzggQ&d-mIDFDSe$X$@I)P}eU5^qAL%4}@PpkxS2+6oMUB1|mIkgx;=
+zrl^P*Q^b_V9lVV40(D9AXEB*?g9PD1MsY@y&VOIFgG13Xf7%oYa0oIoTnr6wd@y0g
+zvxa{S|CWCJH}yEvZ?_5`pGvox#YNLW>3{S8?QGqwi3}nP46KZd;-E6Z%*<F(R8a}k
+zMiFOZ?)a<CbanB+FS<#FIx#xT6@NN(Vs(v@bs4!mnXW=)qIH>=-!L=j#_0b00y6XE
+z|LtrCp=PRsN*_?&ZmMVmYMrPvnlm!LS<J|-n{1>TtMjLmxm+hk*C<K%-<Ks!S3MUo
+z^617ujf>W0<XQYz8)V{U1_rhm)>j}`3NtdY!&*1Wf{-Q^<7TF-Ojj2E`>YeA%gh9G
+z3bQEF)xX+{8F_S)4RvF*|CBLz>BQ<7CPQ7h`Tq;H7}iT5GdY>eVQnX4K@m1~P^*wF
+z=CAf&orR3Ny3uem8F`rYLW1L~F4#=wu0Lg9GxZp`K^;;y20u_wl!cRlfgykalmZ!9
+zI2jljq!<FA;!F%23|UY%GeZbN5tPl!V8(C^%4TCwV)(=0%#hDez);Ch#E{95&XB=S
+z!l1xl#9+W+$Y92xz!1Wa!H~+Jz~IS{$56tM%233hz!1Pt#E{RB#gNL73|8&PP|8rk
+zkin48P{dG-qSA#SlcAWQfFXw=k)e{oi6NgMharW*gh7wN0BnObLpnnyLkWW}gC&Cz
+zgAs!vLlQ$OLn=cGgE50OLl8qSgD*ocgEf+ws3z*d%?ty(t(YN`A)g_SL4im+5Wd1?
+uE~wYfz`*do5HubG3VJlm$iVpjKLbB_RDcI6$HV|CF{K$88Dtsc7#IO-#82n|
+
+literal 0
+HcmV?d00001
+
+diff --git a/crates/victory-game/src/prompts.rs b/crates/victory-game/src/prompts.rs
+index 78c9a15..897b2c2 100644
+--- a/crates/victory-game/src/prompts.rs
++++ b/crates/victory-game/src/prompts.rs
+@@ -24,8 +24,16 @@ use victory_formats::gfx::{
+     self, Change, Contour, Depth, Edge, Movie, Placement, Point, ShapeBody, Sprite,
+ };
+ 
+-#[cfg(windows)]
++#[cfg_attr(
++    not(any(windows, test)),
++    expect(dead_code, reason = "the Windows hook and the tests draw the glyphs")
++)]
+ mod font;
++#[cfg_attr(
++    not(any(windows, test)),
++    expect(dead_code, reason = "the Windows hook and the tests draw the glyphs")
++)]
++mod glyphs;
+ #[cfg(windows)]
+ pub mod hook;
+ #[cfg_attr(
+@@ -154,7 +162,10 @@ pub(crate) struct Glyph {
+ }
+ 
+ /// What a key cap shows for a virtual key; `None` for a key without one.
+-fn key_label(virtual_key: u8) -> Option<&'static str> {
++/// AZERTY files name their keys by the letters printed on them, and the
++/// caps follow: a key's US place reads as the mark an AZERTY board wears
++/// there, the four places where the layouts part ways swapping over.
++fn key_label(virtual_key: u8, azerty: bool) -> Option<&'static str> {
+     const LETTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+     const DIGITS: &str = "0123456789";
+     Some(match virtual_key {
+@@ -172,7 +183,18 @@ fn key_label(virtual_key: u8) -> Option<&'static str> {
+         0xA2 | 0xA3 => "Ctrl",
+         0xA4 | 0xA5 => "Alt",
+         b'A'..=b'Z' => {
+-            let at = usize::from(virtual_key - b'A');
++            let mark = if azerty {
++                match virtual_key {
++                    b'A' => b'Q',
++                    b'Q' => b'A',
++                    b'W' => b'Z',
++                    b'Z' => b'W',
++                    other => other,
++                }
++            } else {
++                virtual_key
++            };
++            let at = usize::from(mark - b'A');
+             LETTERS.get(at..=at)?
+         }
+         b'0'..=b'9' => {
+@@ -184,13 +206,15 @@ fn key_label(virtual_key: u8) -> Option<&'static str> {
+ }
+ 
+ /// What a key cap shows for an input; `None` for one without a label.
+-fn input_label(input: PadInput) -> Option<&'static str> {
++/// The mouse's buttons are not words on a cap but pictures: the mouse
++/// itself, its one button marked.
++fn input_label(input: PadInput, azerty: bool) -> Option<&'static str> {
+     match input {
+-        PadInput::Key(virtual_key) => key_label(virtual_key),
+-        PadInput::MouseLeft => Some("LMB"),
+-        PadInput::MouseRight => Some("RMB"),
+-        PadInput::MouseMiddle => Some("MMB"),
+-        PadInput::MouseMove => Some("Mouse"),
++        PadInput::Key(virtual_key) => key_label(virtual_key, azerty),
++        PadInput::MouseLeft => Some(glyphs::MOUSE_LEFT),
++        PadInput::MouseRight => Some(glyphs::MOUSE_RIGHT),
++        PadInput::MouseMiddle => Some(glyphs::MOUSE_MIDDLE),
++        PadInput::MouseMove => Some(glyphs::MOUSE_MOVE),
+     }
+ }
+ 
+@@ -200,7 +224,7 @@ fn input_label(input: PadInput) -> Option<&'static str> {
+ fn input_labels(controls: &[PadControl], inputs: &PadInputs) -> Option<Vec<&'static str>> {
+     let mut labels: Vec<&'static str> = controls
+         .iter()
+-        .map(|&control| input_label(inputs.get(control)?))
++        .map(|&control| input_label(inputs.get(control)?, inputs.azerty()))
+         .collect::<Option<_>>()?;
+     if labels.windows(2).all(|pair| pair[0] == pair[1]) {
+         labels.truncate(1);
+@@ -291,7 +315,8 @@ fn label(keys: &[&str], glyphs: &HashMap<char, Glyph>) -> Option<Vec<Contour>> {
+         let mut contours = Vec::new();
+         let mut pen = 0.0;
+         for character in row.chars() {
+-            let glyph = glyphs.get(&character)?;
++            // The alphabet is capitals; a word's letters fold onto them.
++            let glyph = glyphs.get(&character.to_ascii_uppercase())?;
+             let place = |[x, y]: EmPoint| [x + pen, down - y];
+             contours.extend(glyph.contours.iter().map(|contour| contour.map(place)));
+             pen += glyph.advance_ems;
+@@ -444,10 +469,11 @@ pub(crate) fn key_caps_for(
+     redraw(movie, &mut |controls| {
+         let keys = input_labels(controls, inputs)?;
+         for character in keys.iter().flat_map(|key| key.chars()) {
+-            if asked.insert(character)
+-                && let Some(found) = glyph(character)
++            let capital = character.to_ascii_uppercase();
++            if asked.insert(capital)
++                && let Some(found) = glyph(capital)
+             {
+-                glyphs.insert(character, found);
++                glyphs.insert(capital, found);
+             }
+         }
+         Some(Drawing {
+@@ -722,15 +748,16 @@ mod tests {
+     use std::collections::HashMap;
+     use std::time::{Duration, Instant};
+ 
++    use super::glyphs;
+     use victory_core::pad::{PadControl, PadInput, PadInputs, VK_BACK, VK_RETURN, fallback_key};
+     use victory_formats::gfx::{Contour, Edge, Point};
+ 
+     use super::fixtures::{
+-        DEFINE_SHAPE_3, PLACE_OBJECT_3, SHOW_FRAME, fixture_tags, icon_movie, known_icons, mask, parts, picture,
+-        place, tag, with_first_tag,
++        DEFINE_SHAPE_3, PLACE_OBJECT_3, SHOW_FRAME, fixture_tags, icon_movie, known_icons, mask,
++        parts, picture, place, tag, with_first_tag,
+     };
+     use super::{
+-        Glyph, ICONS, Refusal, controls, icon_number, input_labels, key_caps, key_caps_for,
++        Glyph, ICONS, Refusal, cap, controls, icon_number, input_labels, key_caps, key_caps_for,
+         key_label, label,
+     };
+ 
+@@ -762,7 +789,10 @@ mod tests {
+         inputs.set(C::A, Some(PadInput::Key(0xA0)));
+         inputs.set(C::LeftStick, None);
+ 
+-        assert_eq!(input_labels(&right, &inputs), Some(vec!["Mouse"]));
++        assert_eq!(
++            input_labels(&right, &inputs),
++            Some(vec![glyphs::MOUSE_MOVE])
++        );
+         assert_eq!(input_labels(&[C::A], &inputs), Some(vec!["Shift"]));
+         assert_eq!(input_labels(&[C::LeftStick], &inputs), None);
+         // Icon 16 is the left stick's press: without an input it keeps its
+@@ -1050,8 +1080,8 @@ mod tests {
+     #[test]
+     fn the_enter_key_labels_the_a_button_and_backspace_the_b_button() {
+         // Written out: the fonts Wine has lack the signs of both keys.
+-        assert_eq!(key_label(VK_RETURN), Some("Enter"));
+-        assert_eq!(key_label(VK_BACK), Some("Back"));
++        assert_eq!(key_label(VK_RETURN, false), Some("Enter"));
++        assert_eq!(key_label(VK_BACK, false), Some("Back"));
+         assert_eq!(controls(30), Some(&[PadControl::A][..]));
+         assert_eq!(controls(31), Some(&[PadControl::B][..]));
+     }
+@@ -1066,18 +1096,30 @@ mod tests {
+ 
+         key_caps(&icon_movie(&known_icons()), &counting).unwrap();
+ 
+-        // Arrows 4, letters 16, "Esc" and "Tab" 5 more, "Enter" and "Back" 6.
+-        assert_eq!(asked.get(), 31);
++        // Arrows 4, letters 16, and the words' capitals: labels fold onto
++        // the alphabet, so `Esc`, `Tab`, `Enter` and `Back` share letters.
++        assert_eq!(asked.get(), 24);
+     }
+ 
+     #[test]
+     fn every_key_of_the_stand_in_pad_has_a_label() {
+         for control in ICONS.iter().flat_map(|(_, controls)| controls.iter()) {
+-            assert!(key_label(fallback_key(*control)).is_some(), "{control:?}");
++            assert!(
++                key_label(fallback_key(*control), false).is_some(),
++                "{control:?}"
++            );
+         }
+-        assert_eq!(key_label(0x1B), Some("Esc"));
+-        assert_eq!(key_label(b'Q'), Some("Q"));
+-        assert_eq!(key_label(0x70), None);
++        assert_eq!(key_label(0x1B, false), Some("Esc"));
++        assert_eq!(key_label(b'Q', false), Some("Q"));
++        assert_eq!(key_label(0x70, false), None);
++        // AZERTY caps name the marks: the US place of a letter's key reads
++        // as the letter an AZERTY board prints there, at four places only.
++        assert_eq!(key_label(b'Q', true), Some("A"));
++        assert_eq!(key_label(b'A', true), Some("Q"));
++        assert_eq!(key_label(b'W', true), Some("Z"));
++        assert_eq!(key_label(b'Z', true), Some("W"));
++        assert_eq!(key_label(b'E', true), Some("E"));
++        assert_eq!(key_label(VK_RETURN, true), Some("Enter"));
+     }
+ 
+     fn line(x: i32, y: i32) -> Edge {
+@@ -1130,7 +1172,7 @@ mod tests {
+ 
+     #[test]
+     fn two_keys_of_four_characters_stay_in_one_row() {
+-        let contours = label(&["Esc", "\u{21B5}"], &squares("Esc\u{21B5}")).unwrap();
++        let contours = label(&["Esc", "\u{21B5}"], &squares("ESC\u{21B5}")).unwrap();
+ 
+         assert_eq!(contours.len(), 4);
+         assert!(
+@@ -1209,4 +1251,166 @@ mod tests {
+         let stock = super::Look::Keys(PadInputs::stock());
+         assert_eq!(stock.draw(&movie, &square), key_caps(&movie, &square));
+     }
++
++    /// Draws the whole icon set into a PPM contact sheet, for a human to
++    /// look at without a title running: `PROMPT_SHEET=$PWD/sheet.ppm cargo
++    /// test -p victory-game -- draw_the_icon_set -- --ignored`, then
++    /// `convert` the file to a PNG. The cells carry exactly the contours
++    /// the title is handed, filled by the winding rule of the movie fill.
++    #[test]
++    #[ignore = "renders a picture of the set for a human to look at"]
++    fn draw_the_icon_set() {
++        const CELL: usize = 140;
++        const GAP: usize = 10;
++        const COLUMNS: usize = 10;
++        const BACK: [u8; 3] = [0xEC, 0xEA, 0xE4];
++        const FRONT: [u8; 3] = [0x14, 0x14, 0x18];
++        const BOARD: [u8; 3] = [0x2A, 0x2C, 0x33];
++
++        // Every character the alphabet can draw, outlined once.
++        let mut ink: HashMap<char, Glyph> = HashMap::new();
++        let marks = [
++            glyphs::MOUSE_LEFT,
++            glyphs::MOUSE_RIGHT,
++            glyphs::MOUSE_MIDDLE,
++            glyphs::MOUSE_MOVE,
++        ];
++        for character in ('A'..='Z')
++            .chain('0'..='9')
++            .chain(['\u{2190}', '\u{2191}', '\u{2192}', '\u{2193}'])
++            .chain(marks.iter().filter_map(|mark| mark.chars().next()))
++        {
++            if let Some(drawn) = glyphs::glyph(character) {
++                ink.insert(character, drawn);
++            }
++        }
++
++        type Sheet = (Vec<(f64, f64)>, Vec<Vec<(f64, f64)>>);
++        let cell = |keys: Vec<&'static str>| -> Option<Sheet> {
++            Some((
++                walk_out(&cap()),
++                label(&keys, &ink)?.iter().map(walk_out).collect(),
++            ))
++        };
++        let show = |inputs: &PadInputs| -> Vec<Option<Sheet>> {
++            ICONS
++                .iter()
++                .map(|(_, controls)| input_labels(controls, inputs).and_then(|keys| cell(keys)))
++                .collect()
++        };
++        let mut moused = PadInputs::stock();
++        moused.set(PadControl::A, Some(PadInput::MouseLeft));
++        moused.set(PadControl::B, Some(PadInput::MouseRight));
++        moused.set(PadControl::X, Some(PadInput::MouseMiddle));
++        moused.set(PadControl::RightStick, Some(PadInput::MouseMove));
++        let words: Vec<Option<Sheet>> = [
++            "Shift", "Ctrl", "Alt", "Enter", "Space", "Esc", "Back", "Tab", "Caps",
++        ]
++        .iter()
++        .map(|word| cell(vec![word]))
++        .collect();
++        // Strips: the stock caps, the AZERTY marks, the mouse buttons,
++        // and the words the caps can wear. Each wraps at the column.
++        let mut rows: Vec<Vec<Option<Sheet>>> = Vec::new();
++        for cells in [
++            show(&PadInputs::stock()),
++            show(&PadInputs::stock().with_azerty(true)),
++            show(&moused),
++            words,
++        ] {
++            rows.extend(cells.chunks(COLUMNS).map(<[Option<Sheet>]>::to_vec));
++        }
++
++        let width = COLUMNS * (CELL + GAP) + GAP;
++        let height = rows.len() * (CELL + GAP) + GAP;
++        let mut image = vec![BOARD; width * height];
++        for (row, cells) in rows.iter().enumerate() {
++            for (column, drawn) in cells.iter().enumerate().take(COLUMNS) {
++                let Some((back, front)) = drawn else {
++                    continue;
++                };
++                let at = (GAP + column * (CELL + GAP), GAP + row * (CELL + GAP));
++                paint_polys(&mut image, width, at, &[back.clone()], BACK, CELL);
++                if !front.is_empty() {
++                    paint_polys(&mut image, width, at, front, FRONT, CELL);
++                }
++            }
++        }
++        let path =
++            std::env::var("PROMPT_SHEET").unwrap_or_else(|_| "/tmp/prompts-sheet.ppm".into());
++        let mut ppm = format!("P6\n{width} {height}\n255\n").into_bytes();
++        for pixel in &image {
++            ppm.extend_from_slice(pixel);
++        }
++        std::fs::write(&path, ppm).expect("write the sheet");
++        println!("{path}");
++    }
++
++    /// One contour walked in twips: lines kept, curves flattened in steps.
++    fn walk_out(contour: &Contour) -> Vec<(f64, f64)> {
++        let at = |p: Point| (f64::from(p.x), f64::from(p.y));
++        let mut outline = vec![at(contour.start)];
++        let mut from = outline[0];
++        for edge in &contour.edges {
++            match edge {
++                Edge::Line(to) => outline.push(at(*to)),
++                Edge::Curve { control, to } => {
++                    let (c, t) = (at(*control), at(*to));
++                    for i in 1..=6 {
++                        let u = f64::from(i) / 6.0;
++                        outline.push((u2(from.0, c.0, t.0, u), u2(from.1, c.1, t.1, u)));
++                    }
++                    from = t;
++                    continue;
++                }
++            }
++            from = *outline.last().unwrap();
++        }
++        let first = outline[0];
++        outline.push(first);
++        outline
++    }
++
++    /// The quadratic bezier of `from` through `control` to `to` at `u`.
++    fn u2(from: f64, control: f64, to: f64, u: f64) -> f64 {
++        from + 2.0 * u * (control - from) + u * u * (from - 2.0 * control + to)
++    }
++
++    /// Polygons painted into the sheet, flat image, where the winding
++    /// number about them all is not zero.
++    fn paint_polys(
++        image: &mut [[u8; 3]],
++        width: usize,
++        at: (usize, usize),
++        polys: &[Vec<(f64, f64)>],
++        colour: [u8; 3],
++        size: usize,
++    ) {
++        for py in 0..size {
++            let y = (f64::from(py as u32) + 0.5) * 1280.0 / f64::from(size as u32);
++            for px in 0..size {
++                let x = (f64::from(px as u32) + 0.5) * 1280.0 / f64::from(size as u32);
++                let mut winding = 0i32;
++                for outline in polys {
++                    for pair in outline.windows(2) {
++                        let ((x1, y1), (x2, y2)) = (pair[0], pair[1]);
++                        if y1 <= y
++                            && y < y2
++                            && x * (y2 - y1) < x1 * (y2 - y1) + (x2 - x1) * (y - y1)
++                        {
++                            winding += 1;
++                        } else if y2 <= y
++                            && y < y1
++                            && x * (y1 - y2) < x2 * (y1 - y2) + (x1 - x2) * (y - y2)
++                        {
++                            winding -= 1;
++                        }
++                    }
++                }
++                if winding != 0 {
++                    image[(at.1 + py) * width + at.0 + px] = colour;
++                }
++            }
++        }
++    }
+ }
+diff --git a/crates/victory-game/src/prompts/font.rs b/crates/victory-game/src/prompts/font.rs
+index 9271c18..f3cce96 100644
+--- a/crates/victory-game/src/prompts/font.rs
++++ b/crates/victory-game/src/prompts/font.rs
+@@ -1,349 +1,342 @@
 -//! Glyph outlines from the host's fonts, for the key caps' labels. It reads
 -//! outlines through GDI and draws nothing.
 -
@@ -113,11 +664,23 @@ diff -ruN a/crates/victory-game/src/prompts/font.rs b/crates/victory-game/src/pr
 -    GGI_MARK_NONEXISTING_GLYPHS, GGO_NATIVE, GGO_UNHINTED, GLYPHMETRICS, GetGlyphIndicesW,
 -    GetGlyphOutlineW, HDC, HFONT, MAT2, SelectObject, TT_PRIM_LINE, TT_PRIM_QSPLINE,
 -};
--
--use victory_formats::gfx::{Contour, Edge};
--
--use super::{EmPoint, Glyph};
--
++//! Glyph outlines from the bundled face, for the key caps' labels.
++//!
++//! The labels used to be taken from the host's fonts, which meant the caps
++//! looked like whatever the prefix happened to carry; the hand-drawn set
++//! that briefly replaced them reads as a child's printing. This keeps real
++//! type without the dependence: Inter Display Bold, an open font (see
++//! `assets/OFL.txt`), subset to the labels' characters and parsed straight
++//! from the bundled bytes, so every prefix draws the same letters.
++//!
++//! Only simple glyphs are read; every character the subset carries is one.
++//! A composite, or a character the subset lacks, comes back as `None` and
++//! the caller falls back to the geometry in [`super::glyphs`].
+ 
+ use victory_formats::gfx::{Contour, Edge};
+ 
+ use super::{EmPoint, Glyph};
+ 
 -/// A face of the host the labels are drawn with; both ship with Windows.
 -#[derive(Clone, Copy, Debug)]
 -enum Face {
@@ -127,7 +690,9 @@ diff -ruN a/crates/victory-game/src/prompts/font.rs b/crates/victory-game/src/pr
 -    /// Segoe UI Symbol, for the signs the first face lacks.
 -    Signs,
 -}
--
++/// The bundled face: Inter Display Bold, subset to the labels' characters.
++const TTF: &[u8] = include_bytes!("../../assets/inter-display-bold.ttf");
+ 
 -impl Face {
 -    fn name(self) -> &'static str {
 -        match self {
@@ -135,14 +700,35 @@ diff -ruN a/crates/victory-game/src/prompts/font.rs b/crates/victory-game/src/pr
 -            Self::Signs => "Segoe UI Symbol",
 -        }
 -    }
--}
--
++/// The glyph of a character from the bundled face, in ems with y up from
++/// the baseline, as [`Glyph`] asks; `None` when it has no simple glyph.
++pub(super) fn glyph(character: char) -> Option<Glyph> {
++    let character = character.to_ascii_uppercase(); // the alphabet is capitals.
++    let face = Face::read(TTF)?;
++    let index = face.index(character)?;
++    let contours = face.contours(index)?;
++    Some(Glyph {
++        contours,
++        advance_ems: face.advance(index)?,
++    })
+ }
+ 
 -/// The faces labels are drawn with, each opened when the host has it.
 -pub(super) struct Fonts {
 -    letters: Option<Font>,
 -    signs: Option<Font>,
--}
--
++/// The subset's tables, as slices of the bundled bytes.
++struct Face<'f> {
++    units: f64,
++    num_glyphs: usize,
++    num_hmetrics: usize,
++    cmap: &'f [u8],
++    hmtx: &'f [u8],
++    loca: &'f [u8],
++    long_loca: bool,
++    glyf: &'f [u8],
+ }
+ 
 -impl Fonts {
 -    pub(super) fn open() -> Self {
 -        Self {
@@ -150,13 +736,22 @@ diff -ruN a/crates/victory-game/src/prompts/font.rs b/crates/victory-game/src/pr
 -            signs: Font::open(Face::Signs),
 -        }
 -    }
--
++/// The u16 at an offset, big-endian as sfnt keeps them.
++fn u16(bytes: &[u8], at: usize) -> Option<u16> {
++    Some(u16::from_be_bytes(
++        *bytes.get(at..at.checked_add(2)?)?.first_chunk()?,
++    ))
++}
+ 
 -    /// The character's outline from the first face that has it.
 -    pub(super) fn glyph(&self, character: char) -> Option<Glyph> {
 -        let from = |font: &Option<Font>| font.as_ref()?.glyph(character);
 -        from(&self.letters).or_else(|| from(&self.signs))
 -    }
--}
++/// The i16 at an offset.
++fn i16(bytes: &[u8], at: usize) -> Option<i16> {
++    Some(u16(bytes, at)?.cast_signed())
+ }
 -/// The size outlines are taken at.
 -const EM_PIXELS: i32 = 1024;
 -/// The largest outline taken.
@@ -165,13 +760,18 @@ diff -ruN a/crates/victory-game/src/prompts/font.rs b/crates/victory-game/src/pr
 -const MISSING_GLYPH: u16 = 0xFFFF;
 -/// What `GetGlyphOutlineW` returns on failure (`GDI_ERROR`).
 -const OUTLINE_FAILED: u32 = u32::MAX;
--
+ 
 -/// A host face, selected into a memory device context.
 -struct Font {
 -    dc: HDC,
 -    font: HFONT,
--}
--
++/// The u32 at an offset.
++fn u32(bytes: &[u8], at: usize) -> Option<u32> {
++    Some(u32::from_be_bytes(
++        *bytes.get(at..at.checked_add(4)?)?.first_chunk()?,
++    ))
+ }
+ 
 -impl Font {
 -    fn open(face: Face) -> Option<Self> {
 -        let face: Vec<u16> = face.name().encode_utf16().chain([0]).collect();
@@ -181,7 +781,60 @@ diff -ruN a/crates/victory-game/src/prompts/font.rs b/crates/victory-game/src/pr
 -            let dc = CreateCompatibleDC(ptr::null_mut());
 -            if dc.is_null() {
 -                return None;
--            }
++impl<'f> Face<'f> {
++    fn read(font: &'f [u8]) -> Option<Self> {
++        let table = |tag: &[u8; 4]| {
++            let count = u16(font, 4)? as usize;
++            (0..count).find_map(|i| {
++                let record = 12 + i.checked_mul(16)?;
++                if font.get(record..record.checked_add(4)?) == Some(tag) {
++                    let at = usize::try_from(u32(font, record + 8)?).ok()?;
++                    let len = usize::try_from(u32(font, record + 12)?).ok()?;
++                    font.get(at..at.checked_add(len)?)
++                } else {
++                    None
++                }
++            })
++        };
++        let head = table(b"head")?;
++        let units = f64::from(u16(head, 18)?);
++        let long_loca = i16(head, 50)? != 0;
++        Some(Self {
++            units,
++            num_glyphs: usize::from(u16(table(b"maxp")?, 4)?),
++            num_hmetrics: usize::from(u16(table(b"hhea")?, 34)?),
++            cmap: table(b"cmap")?,
++            hmtx: table(b"hmtx")?,
++            loca: table(b"loca")?,
++            long_loca,
++            glyf: table(b"glyf")?,
++        })
++    }
++
++    /// The glyph index of a character, from the format 4 Unicode subtable.
++    fn index(&self, character: char) -> Option<u16> {
++        let code = u32::from(character);
++        let subtable = (0..usize::from(u16(self.cmap, 2)?)).find_map(|i| {
++            let record = 4 + i.checked_mul(8)?;
++            let offset = usize::try_from(u32(self.cmap, record.checked_add(4)?)?).ok()?;
++            (u16(self.cmap, offset)? == 4)
++                .then(|| self.cmap.get(offset..))
++                .flatten()
++        })?;
++        let segments = usize::from(u16(subtable, 6)?) / 2;
++        let (ends, starts) = (14usize, 16 + segments.checked_mul(2)?);
++        let (deltas, ranges) = (
++            starts + segments.checked_mul(2)?,
++            starts + segments.checked_mul(4)?,
++        );
++        for segment in 0..segments {
++            if code > u32::from(u16(subtable, ends + segment * 2)?) {
++                continue;
++            }
++            let start = u32::from(u16(subtable, starts + segment * 2)?);
++            if code < start {
++                break;
+             }
 -            let font = CreateFontW(
 -                -EM_PIXELS,
 -                0,
@@ -201,12 +854,28 @@ diff -ruN a/crates/victory-game/src/prompts/font.rs b/crates/victory-game/src/pr
 -            if font.is_null() {
 -                DeleteDC(dc);
 -                return None;
--            }
++            let delta = i16(subtable, deltas + segment * 2)?;
++            let offset = usize::from(u16(subtable, ranges + segment * 2)?);
++            if offset == 0 {
++                return Some((code.cast_signed() + i32::from(delta)) as u16);
+             }
 -            SelectObject(dc, font);
 -            Some(Self { dc, font })
--        }
--    }
--
++            // The idRangeOffset counts from its own place in the table.
++            let at = ranges
++                + segment
++                    .checked_mul(2)?
++                    .checked_add(offset)?
++                    .checked_add((code.checked_sub(start)? as usize).checked_mul(2)?)?;
++            let found = u16(subtable, at)?;
++            if found == 0 {
++                return None; // the subset dropped this character's glyph.
++            }
++            return Some((i32::from(found) + i32::from(delta)) as u16);
+         }
++        None
+     }
+ 
 -    /// The character's outline; `None` when the font has no glyph for it.
 -    fn glyph(&self, character: char) -> Option<Glyph> {
 -        let mut units = [0u16; 2];
@@ -246,10 +915,20 @@ diff -ruN a/crates/victory-game/src/prompts/font.rs b/crates/victory-game/src/pr
 -                ptr::null_mut(),
 -                &raw const identity,
 -            )
--        };
++    /// The indexed glyph's bytes; `None` when it is empty.
++    fn slice(&self, index: u16) -> Option<&[u8]> {
++        let offset = |at: usize| {
++            Some(if self.long_loca {
++                usize::try_from(u32(self.loca, at.checked_mul(4)?)?).ok()?
++            } else {
++                usize::from(u16(self.loca, at.checked_mul(2)?)?).checked_mul(2)?
++            })
+         };
 -        if size == OUTLINE_FAILED || size > LARGEST_OUTLINE_BYTES {
--            return None;
--        }
++        let at = usize::from(index);
++        if at >= self.num_glyphs {
+             return None;
+         }
 -        let mut bytes = vec![0u8; usize::try_from(size).ok()?];
 -        // SAFETY: the buffer is `size` bytes, the size the call just asked
 -        // for.
@@ -265,15 +944,18 @@ diff -ruN a/crates/victory-game/src/prompts/font.rs b/crates/victory-game/src/pr
 -            )
 -        };
 -        if written != size {
--            return None;
--        }
++        let (from, to) = (offset(at)?, offset(at.checked_add(1)?)?);
++        if from >= to {
+             return None;
+         }
 -        Some(Glyph {
 -            contours: contours(&bytes)?,
 -            advance_ems: f64::from(metrics.gmCellIncX) / f64::from(EM_PIXELS),
 -        })
--    }
++        self.glyf.get(from..to)
+     }
 -}
--
+ 
 -impl Drop for Font {
 -    fn drop(&mut self) {
 -        // SAFETY: both handles are ours and not used after this.
@@ -281,9 +963,13 @@ diff -ruN a/crates/victory-game/src/prompts/font.rs b/crates/victory-game/src/pr
 -            DeleteDC(self.dc);
 -            DeleteObject(self.font);
 -        }
--    }
++    /// How far the pen moves after the glyph, in ems.
++    fn advance(&self, index: u16) -> Option<f64> {
++        let pair = usize::from(index).min(self.num_hmetrics.checked_sub(1)?);
++        Some(f64::from(u16(self.hmtx, pair.checked_mul(4)?)?) / self.units)
+     }
 -}
--
+ 
 -/// The contours of a native glyph outline: polygon records (a size, a type
 -/// and a start point) of curve records (a kind, a count and that many
 -/// points), every point a pair of 16.16 fixed-point pixels.
@@ -311,7 +997,36 @@ diff -ruN a/crates/victory-game/src/prompts/font.rs b/crates/victory-game/src/pr
 -            let next = record + 4 + count * 8;
 -            if next > end {
 -                return None;
--            }
++    /// The glyph's contours in ems; `None` unless it is a simple glyph.
++    fn contours(&self, index: u16) -> Option<Vec<Contour<EmPoint>>> {
++        let glyph = self.slice(index)?;
++        let count = i16(glyph, 0)?;
++        if count < 1 {
++            return None; // composite or empty: the fallback draws those.
++        }
++        let contours = usize::try_from(count).ok()?;
++        let mut ends = Vec::with_capacity(contours);
++        for at in 0..contours {
++            ends.push(usize::try_from(i16(glyph, 10 + at.checked_mul(2)?)? as i32 + 1).ok()?);
++        }
++        let points = *ends.last()?;
++        // The instructions come between the contour ends and the flags:
++        // a counted block, padded to a word. The subset carries none, but
++        // the count and its padding are read all the same.
++        let mut at = 10 + contours.checked_mul(2)?;
++        let instructions = usize::from(u16(glyph, at)?);
++        at = at.checked_add(2)?.checked_add(instructions)?;
++        at = at.checked_add(at & 1)?;
++        let mut flags = Vec::with_capacity(points);
++        while flags.len() < points {
++            let flag = *glyph.get(at)?;
++            at = at.checked_add(1)?;
++            flags.push(flag);
++            if flag & 0x08 != 0 {
++                let repeats = usize::from(*glyph.get(at)?);
++                at = at.checked_add(1)?;
++                flags.extend((0..repeats).map(|_| flag));
+             }
 -            let points = (0..count)
 -                .map(|i| point(record + 4 + i * 8))
 -                .collect::<Option<Vec<_>>>()?;
@@ -329,57 +1044,174 @@ diff -ruN a/crates/victory-game/src/prompts/font.rs b/crates/victory-game/src/pr
 -                    Edge::Curve { control, to }
 -                })),
 -                _ => return None,
--            }
++        }
++        let mut xs = Vec::with_capacity(points);
++        let mut x = 0i32;
++        for &flag in &flags {
++            if flag & 0x02 != 0 {
++                let short = i32::from(*glyph.get(at)?);
++                at = at.checked_add(1)?;
++                x = x.checked_add(if flag & 0x10 != 0 { short } else { -short })?;
++            } else if flag & 0x10 == 0 {
++                x = x.checked_add(i32::from(i16(glyph, at)?))?;
++                at = at.checked_add(2)?;
++            }
++            xs.push(x);
++        }
++        let mut ys = Vec::with_capacity(points);
++        let mut y = 0i32;
++        for &flag in &flags {
++            if flag & 0x04 != 0 {
++                let short = i32::from(*glyph.get(at)?);
++                at = at.checked_add(1)?;
++                y = y.checked_add(if flag & 0x20 != 0 { short } else { -short })?;
++            } else if flag & 0x20 == 0 {
++                y = y.checked_add(i32::from(i16(glyph, at)?))?;
++                at = at.checked_add(2)?;
+             }
 -            from = edges
 -                .last()
 -                .map_or(from, |edge: &Edge<EmPoint>| edge.points()[1]);
 -            record = next;
--        }
++            ys.push(y);
+         }
 -        if from != start {
 -            edges.push(Edge::Line(start));
--        }
++        let em = |point: (i32, i32)| {
++            [
++                f64::from(point.0) / self.units,
++                f64::from(point.1) / self.units,
++            ]
++        };
++        let mut found = Vec::with_capacity(contours);
++        let mut start = 0;
++        for end in ends {
++            let slice: Vec<(EmPoint, bool)> = (start..end)
++                .map(|i| (em((xs[i], ys[i])), flags[i] & 0x01 != 0))
++                .collect();
++            found.push(contour(&slice)?);
++            start = end;
++        }
++        Some(found)
++    }
++}
++
++/// One contour's points, rotated to start on the curve and walked into
++/// edges: on-curve points end lines, off-curve ones end quadratic curves
++/// at the midpoint to the next control where two sit in a row.
++fn contour(points: &[(EmPoint, bool)]) -> Option<Contour<EmPoint>> {
++    let length = points.len();
++    if length < 2 {
++        return None;
++    }
++    let first = points.iter().position(|&(_, on)| on).unwrap_or(0);
++    let rotated: Vec<(EmPoint, bool)> = points[first..]
++        .iter()
++        .chain(points[..first].iter())
++        .copied()
++        .collect();
++    let mid = |a: EmPoint, b: EmPoint| [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
++    let mut edges = Vec::with_capacity(length);
++    if !rotated[0].1 {
++        // Nothing on the curve (TrueType allows it in tiny marks): every
++        // corner is the midpoint of the two controls beside it.
++        let start = mid(rotated[length - 1].0, rotated[0].0);
++        for at in 0..length {
++            edges.push(Edge::Curve {
++                control: rotated[at].0,
++                to: mid(rotated[at].0, rotated[(at + 1) % length].0),
++            });
++        }
++        return Some(Contour { start, edges });
++    }
++    let start = rotated[0].0;
++    let mut at = 1;
++    while at < length {
++        if rotated[at].1 {
++            edges.push(Edge::Line(rotated[at].0));
++            at += 1;
++            continue;
+         }
 -        found.push(Contour { start, edges });
 -        at = end;
--    }
++        let control = rotated[at].0;
++        let next = rotated.get(at + 1).copied().unwrap_or(rotated[0]);
++        if next.1 || at + 1 == length {
++            edges.push(Edge::Curve {
++                control,
++                to: next.0,
++            });
++            at += 2;
++        } else {
++            edges.push(Edge::Curve {
++                control,
++                to: mid(control, next.0),
++            });
++            at += 1;
++        }
++    }
++    if edges.last().is_some_and(|edge| edge.points()[1] != start) {
++        edges.push(Edge::Line(start));
+     }
 -    Some(found)
--}
--
--#[cfg(test)]
--mod tests {
++    Some(Contour { start, edges })
+ }
+ 
+ #[cfg(test)]
+ mod tests {
 -    use victory_core::pad::fallback_key;
 -
--    use super::super::{ICONS, key_label};
+     use super::super::{ICONS, key_label};
 -    use victory_formats::gfx::{Contour, Edge};
--
++    use victory_core::pad::fallback_key;
+ 
 -    use super::{EM_PIXELS, Fonts, contours};
--
--    #[test]
++    use super::glyph;
+ 
+     #[test]
 -    fn the_host_font_outlines_every_label_character_within_its_advance() {
 -        let fonts = Fonts::open();
--        let characters: Vec<char> = ICONS
--            .iter()
--            .flat_map(|(_, controls)| controls.iter())
++    fn the_bundled_face_outlines_every_label_character_within_its_advance() {
+         let characters: Vec<char> = ICONS
+             .iter()
+             .flat_map(|(_, controls)| controls.iter())
 -            .filter_map(|&control| key_label(fallback_key(control)))
--            .flat_map(str::chars)
--            .collect();
--
--        for character in characters {
++            .filter_map(|&control| key_label(fallback_key(control), false))
+             .flat_map(str::chars)
+             .collect();
++        assert!(!characters.is_empty());
+ 
+         for character in characters {
 -            let glyph = fonts
 -                .glyph(character)
 -                .unwrap_or_else(|| panic!("{character}"));
--            let advance = glyph.advance_ems;
--            assert!(advance > 0.1 && advance < 1.5, "{character} {advance}");
--            assert!(!glyph.contours.is_empty(), "{character}");
++            if character as u32 >= 0xE000 {
++                continue; // the mouse pictures are geometry, not type.
++            }
++            let glyph = glyph(character).unwrap_or_else(|| panic!("{character}"));
+             let advance = glyph.advance_ems;
+             assert!(advance > 0.1 && advance < 1.5, "{character} {advance}");
+             assert!(!glyph.contours.is_empty(), "{character}");
 -            // Ems, not the font's design units: the outline stays within
 -            // the pen's advance and about an em of height.
--            for contour in &glyph.contours {
--                for [x, y] in contour.points() {
--                    assert!((-0.1..=advance + 0.1).contains(&x), "{character} x {x}");
--                    assert!((-0.4..=1.2).contains(&y), "{character} y {y}");
--                }
--            }
--        }
--    }
++            // Ems, not design units: the outline stays within the pen's
++            // advance and about an em of height.
+             for contour in &glyph.contours {
+                 for [x, y] in contour.points() {
+                     assert!((-0.1..=advance + 0.1).contains(&x), "{character} x {x}");
+                     assert!((-0.4..=1.2).contains(&y), "{character} y {y}");
+                 }
++                // Closed: the last edge ends where the contour starts.
++                assert!(
++                    contour
++                        .edges
++                        .last()
++                        .is_some_and(|edge| edge.points()[1] == contour.start),
++                    "{character} leaves the contour open"
++                );
+             }
+         }
+     }
 -
 -    fn fixed(pixels: i32) -> [u8; 4] {
 -        (pixels << 16).to_le_bytes()
@@ -451,21 +1283,24 @@ diff -ruN a/crates/victory-game/src/prompts/font.rs b/crates/victory-game/src/pr
 -
 -        assert_eq!(contours(&bytes), None);
 -    }
--}
-diff -ruN a/crates/victory-game/src/prompts/glyphs.rs b/crates/victory-game/src/prompts/glyphs.rs
---- a/crates/victory-game/src/prompts/glyphs.rs	1970-01-01 01:00:00.000000000 +0100
-+++ b/crates/victory-game/src/prompts/glyphs.rs	2026-12-06 17:12:03.781673926 +0100
-@@ -0,0 +1,668 @@
-+//! The key caps' own vector glyphs: letters, digits, arrows and the mouse
-+//! pictures, written as outlines here, in no font at all.
+ }
+diff --git a/crates/victory-game/src/prompts/glyphs.rs b/crates/victory-game/src/prompts/glyphs.rs
+new file mode 100644
+index 0000000..8b43395
+--- /dev/null
++++ b/crates/victory-game/src/prompts/glyphs.rs
+@@ -0,0 +1,687 @@
++//! The key caps' own vector glyphs: the mouse pictures and the fallback
++//! set of letters, digits and arrows, written as outlines here.
 +//!
 +//! A label's characters used to be taken from the host's fonts, which meant
 +//! the caps looked like whatever the prefix happened to carry, and the mouse
-+//! buttons read as the words `LMB` and `RMB`. Every glyph is now geometry:
-+//! a monoline skeleton, a stroke thick with round caps and joins, and the
-+//! same shape everywhere. Contours run clockwise with holes the other way,
-+//! so a nonzero fill unions the overlapping capsules of one skeleton, as
-+//! [`victory_formats::gfx::shape`] takes them.
++//! buttons read as the words `LMB` and `RMB`. The letters now come from the
++//! bundled face in [`super::font`]; what is left here is the geometry that
++//! face has no drawing of: the mouse, and every character as fallback when
++//! the bundle cannot be read. Contours run clockwise with holes the other
++//! way, so a nonzero fill unions the overlapping capsules of one skeleton,
++//! as [`victory_formats::gfx::shape`] takes them.
 +//!
 +//! The private-use characters `U+E000` to `U+E003` name the mouse's left
 +//! button, its right button, its wheel and its motion; [`glyph`] draws them
@@ -498,7 +1333,12 @@ diff -ruN a/crates/victory-game/src/prompts/glyphs.rs b/crates/victory-game/src/
 +
 +/// The glyph of a character, or `None` for one the set has no drawing of.
 +/// Outlines come out in ems, y up from the baseline, as [`Glyph`] asks.
++/// Letters, digits and arrows come from the bundled face; the mouse
++/// pictures name nothing it carries, so they stay hand-drawn geometry.
 +pub(super) fn glyph(character: char) -> Option<Glyph> {
++    if let Some(real) = super::font::glyph(character) {
++        return Some(real);
++    }
 +    let (contours, advance) = outlines(character)?;
 +    Some(Glyph {
 +        contours: contours
@@ -837,7 +1677,7 @@ diff -ruN a/crates/victory-game/src/prompts/glyphs.rs b/crates/victory-game/src/
 +        }
 +        '\u{E002}' => {
 +            let mut found = mouse_body();
-+            found.extend(lines(&[&[(2.1, 1.25), (2.1, 2.9)]]));
++            found.push(orient(bar((2.1, 0.85), (2.1, 2.45), 0.28)));
 +            (found, 5.2)
 +        }
 +        '\u{E003}' => {
@@ -898,34 +1738,44 @@ diff -ruN a/crates/victory-game/src/prompts/glyphs.rs b/crates/victory-game/src/
 +    ]
 +}
 +
-+/// The mouse's body: the ring of a tall rounded square, a little wider
-+/// than a letter's box and a hair taller than its cap, with the seam
-+/// across it where the two buttons end.
++/// The mouse's body: a capsule ring with a thin wall, its crown split
++/// down the middle where the two buttons part. The old heavy ring and
++/// thick seam filled the face at cell size; this stays open.
 +fn mouse_body() -> Vec<Contour<U>> {
-+    let mut found = ring_wall((0.35, 0.0), (3.85, 6.2), 1.75, 0.9);
-+    found.extend(lines(&[&[(0.43, 2.15), (3.77, 2.15)]]));
++    let mut found = ring_wall((0.75, 0.2), (3.45, 5.9), 1.35, 0.45);
++    found.push(reverse(orient(bar((2.1, 0.2), (2.1, 2.75), 0.17))));
 +    found
 +}
 +
-+/// Which half of the mouse's face is the button being pictured.
++/// Which half of the mouse's face is the button being pictured: the half
++/// above the seam, filled from the inner wall to the split.
 +fn mouse_part(left: bool, right: bool) -> Vec<Contour<U>> {
 +    let mut found = Vec::new();
 +    if left {
-+        found.push(orient(rounded((0.43, 0.08), (2.1, 2.12), 1.2)));
++        found.push(orient(rounded((1.2, 0.65), (1.9, 2.55), 0.35)));
 +    }
 +    if right {
-+        found.push(orient(rounded((2.1, 0.08), (3.77, 2.12), 1.2)));
++        found.push(orient(rounded((2.3, 0.65), (3.0, 2.55), 0.35)));
 +    }
 +    found
 +}
 +
-+/// The mouse's motion: the body and one chevron beside it, walked out.
++/// The mouse's motion: one slim chevron beside the body.
 +fn mouse_motion() -> Vec<Contour<U>> {
-+    lines(&[&[(4.3, 2.0), (5.45, 3.05), (4.3, 4.1)]])
++    vec![
++        orient(bar((4.25, 1.95), (5.2, 3.05), 0.24)),
++        orient(bar((5.2, 3.05), (4.25, 4.15), 0.24)),
++    ]
 +}
 +
 +/// A capsule: the stroke of one segment, round at both ends.
 +fn capsule(from: U, to: U) -> Contour<U> {
++    bar(from, to, R)
++}
++
++/// A capsule of chosen half-width: the mouse's thin cuts and marks,
++/// which the letter stroke is too heavy to draw.
++fn bar(from: U, to: U, half: f64) -> Contour<U> {
 +    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
 +    let long = (dx * dx + dy * dy).sqrt().max(1e-9);
 +    let (ux, uy) = (dx / long, dy / long);
@@ -933,25 +1783,25 @@ diff -ruN a/crates/victory-game/src/prompts/glyphs.rs b/crates/victory-game/src/
 +    let (mx, my) = (uy, -ux);
 +    let at = |p: U, a: f64, b: f64| (p.0 + a, p.1 + b);
 +    Contour {
-+        start: at(from, mx * R, my * R),
++        start: at(from, mx * half, my * half),
 +        edges: vec![
-+            Edge::Line(at(to, mx * R, my * R)),
++            Edge::Line(at(to, mx * half, my * half)),
 +            Edge::Curve {
-+                control: at(to, mx * R + ux * R, my * R + uy * R),
-+                to: at(to, ux * R, uy * R),
++                control: at(to, mx * half + ux * half, my * half + uy * half),
++                to: at(to, ux * half, uy * half),
 +            },
 +            Edge::Curve {
-+                control: at(to, ux * R - mx * R, uy * R - my * R),
-+                to: at(to, -mx * R, -my * R),
++                control: at(to, ux * half - mx * half, uy * half - my * half),
++                to: at(to, -mx * half, -my * half),
 +            },
-+            Edge::Line(at(from, -mx * R, -my * R)),
++            Edge::Line(at(from, -mx * half, -my * half)),
 +            Edge::Curve {
-+                control: at(from, -ux * R - mx * R, -uy * R - my * R),
-+                to: at(from, -ux * R, -uy * R),
++                control: at(from, -ux * half - mx * half, -uy * half - my * half),
++                to: at(from, -ux * half, -uy * half),
 +            },
 +            Edge::Curve {
-+                control: at(from, -ux * R + mx * R, -uy * R + my * R),
-+                to: at(from, mx * R, my * R),
++                control: at(from, -ux * half + mx * half, -uy * half + my * half),
++                to: at(from, mx * half, my * half),
 +            },
 +        ],
 +    }
@@ -1064,10 +1914,12 @@ diff -ruN a/crates/victory-game/src/prompts/glyphs.rs b/crates/victory-game/src/
 +
 +#[cfg(test)]
 +mod tests {
-+    use super::{glyph, outlines};
++    use super::{EM, glyph, outlines};
 +
 +    /// Every label word the prompt's own `key_label` can give has glyphs,
-+    /// each inside the box the label's placement assumes.
++    /// each inside the box the label's placement assumes. The type comes
++    /// from the bundled face; this set is the fallback it draws when the
++    /// face lacks a character, so the test walks the geometry directly.
 +    #[test]
 +    fn the_vector_set_draws_every_label_character() {
 +        let words = [
@@ -1076,14 +1928,15 @@ diff -ruN a/crates/victory-game/src/prompts/glyphs.rs b/crates/victory-game/src/
 +            "8", "9", "\u{2190}", "\u{2191}", "\u{2192}", "\u{2193}",
 +        ];
 +        for character in words.iter().flat_map(|word| word.chars()) {
-+            let drawn = glyph(character).unwrap_or_else(|| panic!("{character}"));
++            let (drawn, advance) = outlines(character).unwrap_or_else(|| panic!("{character}"));
 +            assert!(
-+                drawn.advance_ems > 0.3 && drawn.advance_ems < 1.2,
++                advance / EM > 0.3 && advance / EM < 1.2,
 +                "{character} advance"
 +            );
-+            assert!(!drawn.contours.is_empty(), "{character}");
-+            for contour in &drawn.contours {
-+                for [x, y] in contour.points() {
++            assert!(!drawn.is_empty(), "{character}");
++            for contour in &drawn {
++                for (ux, uy) in contour.points() {
++                    let (x, y) = (ux / EM, 1.0 - uy / EM);
 +                    assert!((-0.25..=1.15).contains(&x), "{character} x {x}");
 +                    assert!((-0.25..=1.3).contains(&y), "{character} y {y}");
 +                }
@@ -1124,9 +1977,10 @@ diff -ruN a/crates/victory-game/src/prompts/glyphs.rs b/crates/victory-game/src/
 +        assert!(twice(&contours[1]) > 0.0, "hole");
 +    }
 +}
-diff -ruN a/crates/victory-game/src/prompts/hook.rs b/crates/victory-game/src/prompts/hook.rs
---- a/crates/victory-game/src/prompts/hook.rs	2026-12-06 17:12:03.779970401 +0100
-+++ b/crates/victory-game/src/prompts/hook.rs	2026-12-06 17:12:03.781507453 +0100
+diff --git a/crates/victory-game/src/prompts/hook.rs b/crates/victory-game/src/prompts/hook.rs
+index b651fee..98fcb9e 100644
+--- a/crates/victory-game/src/prompts/hook.rs
++++ b/crates/victory-game/src/prompts/hook.rs
 @@ -16,7 +16,6 @@
  //! [`show_family`] says which family the title's icons show. A title or a
  //! movie that is not as expected gets the copies above.
@@ -1135,7 +1989,7 @@ diff -ruN a/crates/victory-game/src/prompts/hook.rs b/crates/victory-game/src/pr
  use std::ffi::{CString, c_char, c_void};
  use std::mem::offset_of;
  use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
-@@ -27,7 +26,7 @@
+@@ -27,7 +26,7 @@ use victory_formats::gfx;
  use victory_loader::{LoadedImage, SlotError};
  
  use super::live::{self, LiveRefusal, VersionText};
@@ -1144,7 +1998,7 @@ diff -ruN a/crates/victory-game/src/prompts/hook.rs b/crates/victory-game/src/pr
  
  /// What the redrawn icons show: the look of each set they are drawn for
  /// (key caps of some inputs, or PlayStation pictures), and which set a movie
-@@ -235,7 +234,10 @@
+@@ -235,7 +234,10 @@ impl Version {
              Ok(()) => FamilyShown::Now,
              Err(why) => {
                  shown.state = ShownState::Off;
@@ -1156,7 +2010,7 @@ diff -ruN a/crates/victory-game/src/prompts/hook.rs b/crates/victory-game/src/pr
                  FamilyShown::Never
              }
          }
-@@ -286,7 +288,11 @@
+@@ -286,7 +288,11 @@ pub fn show_family(family: PromptFamily, device: PromptDevice) {
      match done {
          FamilyShown::Now => tracing::info!(?family, ?device, "prompts: family changed"),
          FamilyShown::Later => {
@@ -1169,7 +2023,7 @@ diff -ruN a/crates/victory-game/src/prompts/hook.rs b/crates/victory-game/src/pr
          }
          FamilyShown::Never => {}
      }
-@@ -370,7 +376,9 @@
+@@ -370,7 +376,9 @@ pub enum Refused {
      AlreadyPlaced,
      #[error("no pictures to show")]
      NoKeys,
@@ -1180,7 +2034,7 @@ diff -ruN a/crates/victory-game/src/prompts/hook.rs b/crates/victory-game/src/pr
      NotTheVersionText,
      #[error(transparent)]
      Slot(#[from] SlotError),
-@@ -567,12 +575,13 @@
+@@ -567,12 +575,13 @@ fn redrawn(original: Box<[u8]>) -> Option<&'static [&'static [u8]]> {
              return None;
          }
      }
@@ -1197,372 +2051,11 @@ diff -ruN a/crates/victory-game/src/prompts/hook.rs b/crates/victory-game/src/pr
      if let Some((first, rest)) = caps.live.as_ref().and_then(|live| live.keys.split_first())
          && named
      {
-diff -ruN a/crates/victory-game/src/prompts.rs b/crates/victory-game/src/prompts.rs
---- a/crates/victory-game/src/prompts.rs	2026-12-06 17:12:03.780234795 +0100
-+++ b/crates/victory-game/src/prompts.rs	2026-12-06 17:12:03.781761009 +0100
-@@ -24,8 +24,11 @@
-     self, Change, Contour, Depth, Edge, Movie, Placement, Point, ShapeBody, Sprite,
- };
- 
--#[cfg(windows)]
--mod font;
-+#[cfg_attr(
-+    not(any(windows, test)),
-+    expect(dead_code, reason = "the Windows hook and the tests draw the glyphs")
-+)]
-+mod glyphs;
- #[cfg(windows)]
- pub mod hook;
- #[cfg_attr(
-@@ -154,7 +157,10 @@
- }
- 
- /// What a key cap shows for a virtual key; `None` for a key without one.
--fn key_label(virtual_key: u8) -> Option<&'static str> {
-+/// AZERTY files name their keys by the letters printed on them, and the
-+/// caps follow: a key's US place reads as the mark an AZERTY board wears
-+/// there, the four places where the layouts part ways swapping over.
-+fn key_label(virtual_key: u8, azerty: bool) -> Option<&'static str> {
-     const LETTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-     const DIGITS: &str = "0123456789";
-     Some(match virtual_key {
-@@ -172,7 +178,18 @@
-         0xA2 | 0xA3 => "Ctrl",
-         0xA4 | 0xA5 => "Alt",
-         b'A'..=b'Z' => {
--            let at = usize::from(virtual_key - b'A');
-+            let mark = if azerty {
-+                match virtual_key {
-+                    b'A' => b'Q',
-+                    b'Q' => b'A',
-+                    b'W' => b'Z',
-+                    b'Z' => b'W',
-+                    other => other,
-+                }
-+            } else {
-+                virtual_key
-+            };
-+            let at = usize::from(mark - b'A');
-             LETTERS.get(at..=at)?
-         }
-         b'0'..=b'9' => {
-@@ -184,13 +201,15 @@
- }
- 
- /// What a key cap shows for an input; `None` for one without a label.
--fn input_label(input: PadInput) -> Option<&'static str> {
-+/// The mouse's buttons are not words on a cap but pictures: the mouse
-+/// itself, its one button marked.
-+fn input_label(input: PadInput, azerty: bool) -> Option<&'static str> {
-     match input {
--        PadInput::Key(virtual_key) => key_label(virtual_key),
--        PadInput::MouseLeft => Some("LMB"),
--        PadInput::MouseRight => Some("RMB"),
--        PadInput::MouseMiddle => Some("MMB"),
--        PadInput::MouseMove => Some("Mouse"),
-+        PadInput::Key(virtual_key) => key_label(virtual_key, azerty),
-+        PadInput::MouseLeft => Some(glyphs::MOUSE_LEFT),
-+        PadInput::MouseRight => Some(glyphs::MOUSE_RIGHT),
-+        PadInput::MouseMiddle => Some(glyphs::MOUSE_MIDDLE),
-+        PadInput::MouseMove => Some(glyphs::MOUSE_MOVE),
-     }
- }
- 
-@@ -200,7 +219,7 @@
- fn input_labels(controls: &[PadControl], inputs: &PadInputs) -> Option<Vec<&'static str>> {
-     let mut labels: Vec<&'static str> = controls
-         .iter()
--        .map(|&control| input_label(inputs.get(control)?))
-+        .map(|&control| input_label(inputs.get(control)?, inputs.azerty()))
-         .collect::<Option<_>>()?;
-     if labels.windows(2).all(|pair| pair[0] == pair[1]) {
-         labels.truncate(1);
-@@ -291,7 +310,8 @@
-         let mut contours = Vec::new();
-         let mut pen = 0.0;
-         for character in row.chars() {
--            let glyph = glyphs.get(&character)?;
-+            // The alphabet is capitals; a word's letters fold onto them.
-+            let glyph = glyphs.get(&character.to_ascii_uppercase())?;
-             let place = |[x, y]: EmPoint| [x + pen, down - y];
-             contours.extend(glyph.contours.iter().map(|contour| contour.map(place)));
-             pen += glyph.advance_ems;
-@@ -444,10 +464,11 @@
-     redraw(movie, &mut |controls| {
-         let keys = input_labels(controls, inputs)?;
-         for character in keys.iter().flat_map(|key| key.chars()) {
--            if asked.insert(character)
--                && let Some(found) = glyph(character)
-+            let capital = character.to_ascii_uppercase();
-+            if asked.insert(capital)
-+                && let Some(found) = glyph(capital)
-             {
--                glyphs.insert(character, found);
-+                glyphs.insert(capital, found);
-             }
-         }
-         Some(Drawing {
-@@ -722,15 +743,16 @@
-     use std::collections::HashMap;
-     use std::time::{Duration, Instant};
- 
-+    use super::glyphs;
-     use victory_core::pad::{PadControl, PadInput, PadInputs, VK_BACK, VK_RETURN, fallback_key};
-     use victory_formats::gfx::{Contour, Edge, Point};
- 
-     use super::fixtures::{
--        DEFINE_SHAPE_3, PLACE_OBJECT_3, SHOW_FRAME, fixture_tags, icon_movie, known_icons, mask, parts, picture,
--        place, tag, with_first_tag,
-+        DEFINE_SHAPE_3, PLACE_OBJECT_3, SHOW_FRAME, fixture_tags, icon_movie, known_icons, mask,
-+        parts, picture, place, tag, with_first_tag,
-     };
-     use super::{
--        Glyph, ICONS, Refusal, controls, icon_number, input_labels, key_caps, key_caps_for,
-+        Glyph, ICONS, Refusal, cap, controls, icon_number, input_labels, key_caps, key_caps_for,
-         key_label, label,
-     };
- 
-@@ -762,7 +784,10 @@
-         inputs.set(C::A, Some(PadInput::Key(0xA0)));
-         inputs.set(C::LeftStick, None);
- 
--        assert_eq!(input_labels(&right, &inputs), Some(vec!["Mouse"]));
-+        assert_eq!(
-+            input_labels(&right, &inputs),
-+            Some(vec![glyphs::MOUSE_MOVE])
-+        );
-         assert_eq!(input_labels(&[C::A], &inputs), Some(vec!["Shift"]));
-         assert_eq!(input_labels(&[C::LeftStick], &inputs), None);
-         // Icon 16 is the left stick's press: without an input it keeps its
-@@ -1050,8 +1075,8 @@
-     #[test]
-     fn the_enter_key_labels_the_a_button_and_backspace_the_b_button() {
-         // Written out: the fonts Wine has lack the signs of both keys.
--        assert_eq!(key_label(VK_RETURN), Some("Enter"));
--        assert_eq!(key_label(VK_BACK), Some("Back"));
-+        assert_eq!(key_label(VK_RETURN, false), Some("Enter"));
-+        assert_eq!(key_label(VK_BACK, false), Some("Back"));
-         assert_eq!(controls(30), Some(&[PadControl::A][..]));
-         assert_eq!(controls(31), Some(&[PadControl::B][..]));
-     }
-@@ -1066,18 +1091,30 @@
- 
-         key_caps(&icon_movie(&known_icons()), &counting).unwrap();
- 
--        // Arrows 4, letters 16, "Esc" and "Tab" 5 more, "Enter" and "Back" 6.
--        assert_eq!(asked.get(), 31);
-+        // Arrows 4, letters 16, and the words' capitals: labels fold onto
-+        // the alphabet, so `Esc`, `Tab`, `Enter` and `Back` share letters.
-+        assert_eq!(asked.get(), 24);
-     }
- 
-     #[test]
-     fn every_key_of_the_stand_in_pad_has_a_label() {
-         for control in ICONS.iter().flat_map(|(_, controls)| controls.iter()) {
--            assert!(key_label(fallback_key(*control)).is_some(), "{control:?}");
--        }
--        assert_eq!(key_label(0x1B), Some("Esc"));
--        assert_eq!(key_label(b'Q'), Some("Q"));
--        assert_eq!(key_label(0x70), None);
-+            assert!(
-+                key_label(fallback_key(*control), false).is_some(),
-+                "{control:?}"
-+            );
-+        }
-+        assert_eq!(key_label(0x1B, false), Some("Esc"));
-+        assert_eq!(key_label(b'Q', false), Some("Q"));
-+        assert_eq!(key_label(0x70, false), None);
-+        // AZERTY caps name the marks: the US place of a letter's key reads
-+        // as the letter an AZERTY board prints there, at four places only.
-+        assert_eq!(key_label(b'Q', true), Some("A"));
-+        assert_eq!(key_label(b'A', true), Some("Q"));
-+        assert_eq!(key_label(b'W', true), Some("Z"));
-+        assert_eq!(key_label(b'Z', true), Some("W"));
-+        assert_eq!(key_label(b'E', true), Some("E"));
-+        assert_eq!(key_label(VK_RETURN, true), Some("Enter"));
-     }
- 
-     fn line(x: i32, y: i32) -> Edge {
-@@ -1130,7 +1167,7 @@
- 
-     #[test]
-     fn two_keys_of_four_characters_stay_in_one_row() {
--        let contours = label(&["Esc", "\u{21B5}"], &squares("Esc\u{21B5}")).unwrap();
-+        let contours = label(&["Esc", "\u{21B5}"], &squares("ESC\u{21B5}")).unwrap();
- 
-         assert_eq!(contours.len(), 4);
-         assert!(
-@@ -1209,4 +1246,166 @@
-         let stock = super::Look::Keys(PadInputs::stock());
-         assert_eq!(stock.draw(&movie, &square), key_caps(&movie, &square));
-     }
-+
-+    /// Draws the whole icon set into a PPM contact sheet, for a human to
-+    /// look at without a title running: `PROMPT_SHEET=$PWD/sheet.ppm cargo
-+    /// test -p victory-game -- draw_the_icon_set -- --ignored`, then
-+    /// `convert` the file to a PNG. The cells carry exactly the contours
-+    /// the title is handed, filled by the winding rule of the movie fill.
-+    #[test]
-+    #[ignore = "renders a picture of the set for a human to look at"]
-+    fn draw_the_icon_set() {
-+        const CELL: usize = 140;
-+        const GAP: usize = 10;
-+        const COLUMNS: usize = 10;
-+        const BACK: [u8; 3] = [0xEC, 0xEA, 0xE4];
-+        const FRONT: [u8; 3] = [0x14, 0x14, 0x18];
-+        const BOARD: [u8; 3] = [0x2A, 0x2C, 0x33];
-+
-+        // Every character the alphabet can draw, outlined once.
-+        let mut ink: HashMap<char, Glyph> = HashMap::new();
-+        let marks = [
-+            glyphs::MOUSE_LEFT,
-+            glyphs::MOUSE_RIGHT,
-+            glyphs::MOUSE_MIDDLE,
-+            glyphs::MOUSE_MOVE,
-+        ];
-+        for character in ('A'..='Z')
-+            .chain('0'..='9')
-+            .chain(['\u{2190}', '\u{2191}', '\u{2192}', '\u{2193}'])
-+            .chain(marks.iter().filter_map(|mark| mark.chars().next()))
-+        {
-+            if let Some(drawn) = glyphs::glyph(character) {
-+                ink.insert(character, drawn);
-+            }
-+        }
-+
-+        type Sheet = (Vec<(f64, f64)>, Vec<Vec<(f64, f64)>>);
-+        let cell = |keys: Vec<&'static str>| -> Option<Sheet> {
-+            Some((
-+                walk_out(&cap()),
-+                label(&keys, &ink)?.iter().map(walk_out).collect(),
-+            ))
-+        };
-+        let show = |inputs: &PadInputs| -> Vec<Option<Sheet>> {
-+            ICONS
-+                .iter()
-+                .map(|(_, controls)| input_labels(controls, inputs).and_then(|keys| cell(keys)))
-+                .collect()
-+        };
-+        let mut moused = PadInputs::stock();
-+        moused.set(PadControl::A, Some(PadInput::MouseLeft));
-+        moused.set(PadControl::B, Some(PadInput::MouseRight));
-+        moused.set(PadControl::X, Some(PadInput::MouseMiddle));
-+        moused.set(PadControl::RightStick, Some(PadInput::MouseMove));
-+        let words: Vec<Option<Sheet>> = [
-+            "Shift", "Ctrl", "Alt", "Enter", "Space", "Esc", "Back", "Tab", "Caps",
-+        ]
-+        .iter()
-+        .map(|word| cell(vec![word]))
-+        .collect();
-+        // Strips: the stock caps, the AZERTY marks, the mouse buttons,
-+        // and the words the caps can wear. Each wraps at the column.
-+        let mut rows: Vec<Vec<Option<Sheet>>> = Vec::new();
-+        for cells in [
-+            show(&PadInputs::stock()),
-+            show(&PadInputs::stock().with_azerty(true)),
-+            show(&moused),
-+            words,
-+        ] {
-+            rows.extend(cells.chunks(COLUMNS).map(<[Option<Sheet>]>::to_vec));
-+        }
-+
-+        let width = COLUMNS * (CELL + GAP) + GAP;
-+        let height = rows.len() * (CELL + GAP) + GAP;
-+        let mut image = vec![BOARD; width * height];
-+        for (row, cells) in rows.iter().enumerate() {
-+            for (column, drawn) in cells.iter().enumerate().take(COLUMNS) {
-+                let Some((back, front)) = drawn else {
-+                    continue;
-+                };
-+                let at = (GAP + column * (CELL + GAP), GAP + row * (CELL + GAP));
-+                paint_polys(&mut image, width, at, &[back.clone()], BACK, CELL);
-+                if !front.is_empty() {
-+                    paint_polys(&mut image, width, at, front, FRONT, CELL);
-+                }
-+            }
-+        }
-+        let path =
-+            std::env::var("PROMPT_SHEET").unwrap_or_else(|_| "/tmp/prompts-sheet.ppm".into());
-+        let mut ppm = format!("P6\n{width} {height}\n255\n").into_bytes();
-+        for pixel in &image {
-+            ppm.extend_from_slice(pixel);
-+        }
-+        std::fs::write(&path, ppm).expect("write the sheet");
-+        println!("{path}");
-+    }
-+
-+    /// One contour walked in twips: lines kept, curves flattened in steps.
-+    fn walk_out(contour: &Contour) -> Vec<(f64, f64)> {
-+        let at = |p: Point| (f64::from(p.x), f64::from(p.y));
-+        let mut outline = vec![at(contour.start)];
-+        let mut from = outline[0];
-+        for edge in &contour.edges {
-+            match edge {
-+                Edge::Line(to) => outline.push(at(*to)),
-+                Edge::Curve { control, to } => {
-+                    let (c, t) = (at(*control), at(*to));
-+                    for i in 1..=6 {
-+                        let u = f64::from(i) / 6.0;
-+                        outline.push((u2(from.0, c.0, t.0, u), u2(from.1, c.1, t.1, u)));
-+                    }
-+                    from = t;
-+                    continue;
-+                }
-+            }
-+            from = *outline.last().unwrap();
-+        }
-+        let first = outline[0];
-+        outline.push(first);
-+        outline
-+    }
-+
-+    /// The quadratic bezier of `from` through `control` to `to` at `u`.
-+    fn u2(from: f64, control: f64, to: f64, u: f64) -> f64 {
-+        from + 2.0 * u * (control - from) + u * u * (from - 2.0 * control + to)
-+    }
-+
-+    /// Polygons painted into the sheet, flat image, where the winding
-+    /// number about them all is not zero.
-+    fn paint_polys(
-+        image: &mut [[u8; 3]],
-+        width: usize,
-+        at: (usize, usize),
-+        polys: &[Vec<(f64, f64)>],
-+        colour: [u8; 3],
-+        size: usize,
-+    ) {
-+        for py in 0..size {
-+            let y = (f64::from(py as u32) + 0.5) * 1280.0 / f64::from(size as u32);
-+            for px in 0..size {
-+                let x = (f64::from(px as u32) + 0.5) * 1280.0 / f64::from(size as u32);
-+                let mut winding = 0i32;
-+                for outline in polys {
-+                    for pair in outline.windows(2) {
-+                        let ((x1, y1), (x2, y2)) = (pair[0], pair[1]);
-+                        if y1 <= y
-+                            && y < y2
-+                            && x * (y2 - y1) < x1 * (y2 - y1) + (x2 - x1) * (y - y1)
-+                        {
-+                            winding += 1;
-+                        } else if y2 <= y
-+                            && y < y1
-+                            && x * (y1 - y2) < x2 * (y1 - y2) + (x1 - x2) * (y - y2)
-+                        {
-+                            winding -= 1;
-+                        }
-+                    }
-+                }
-+                if winding != 0 {
-+                    image[(at.1 + py) * width + at.0 + px] = colour;
-+                }
-+            }
-+        }
-+    }
- }
-diff -ruN a/crates/victory-hle/src/modules/gameinput.rs b/crates/victory-hle/src/modules/gameinput.rs
---- a/crates/victory-hle/src/modules/gameinput.rs	2026-12-06 17:12:03.780448840 +0100
-+++ b/crates/victory-hle/src/modules/gameinput.rs	2026-12-06 17:12:03.781955882 +0100
-@@ -1884,9 +1884,13 @@
+diff --git a/crates/victory-hle/src/modules/gameinput.rs b/crates/victory-hle/src/modules/gameinput.rs
+index fc34494..e91acb1 100644
+--- a/crates/victory-hle/src/modules/gameinput.rs
++++ b/crates/victory-hle/src/modules/gameinput.rs
+@@ -1884,9 +1884,13 @@ pub fn key_prompts() -> Vec<PadInputs> {
      let native = native_mouse_enabled();
      let given = pad_keys();
      let mouse = native || (look().is_some() && super::lifecycle::enabled("VICTORY_MOUSE_CAPTURE"));
