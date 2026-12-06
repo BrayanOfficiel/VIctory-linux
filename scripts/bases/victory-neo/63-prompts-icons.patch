@@ -1345,10 +1345,10 @@ index 9271c18..f3cce96 100644
  }
 diff --git a/crates/victory-game/src/prompts/glyphs.rs b/crates/victory-game/src/prompts/glyphs.rs
 new file mode 100644
-index 0000000..8b43395
+index 0000000..74effba
 --- /dev/null
 +++ b/crates/victory-game/src/prompts/glyphs.rs
-@@ -0,0 +1,687 @@
+@@ -0,0 +1,698 @@
 +//! The key caps' own vector glyphs: the mouse pictures and the fallback
 +//! set of letters, digits and arrows, written as outlines here.
 +//!
@@ -1726,21 +1726,27 @@ index 0000000..8b43395
 +        '\u{2193}' => (arrow(std::f64::consts::FRAC_PI_2 * 2.0), 4.4),
 +        '\u{E000}' => {
 +            let mut found = mouse_body();
++            found.push(mouse_split(0.35, 2.45));
 +            found.extend(mouse_part(true, false));
 +            (found, 5.2)
 +        }
 +        '\u{E001}' => {
 +            let mut found = mouse_body();
++            found.push(mouse_split(0.35, 2.45));
 +            found.extend(mouse_part(false, true));
 +            (found, 5.2)
 +        }
 +        '\u{E002}' => {
 +            let mut found = mouse_body();
-+            found.push(orient(bar((2.1, 0.85), (2.1, 2.45), 0.28)));
++            found.push(mouse_split(0.35, 0.8));
++            // The wheel: a slot cut where the split stops, so the two
++            // never overlap (two cuts crossing would refill the gap).
++            found.push(reverse(orient(rounded((1.95, 0.95), (2.25, 2.35), 0.14))));
 +            (found, 5.2)
 +        }
 +        '\u{E003}' => {
 +            let mut found = mouse_body();
++            found.push(mouse_split(0.35, 2.45));
 +            found.extend(mouse_motion());
 +            (found, 6.4)
 +        }
@@ -1797,24 +1803,29 @@ index 0000000..8b43395
 +    ]
 +}
 +
-+/// The mouse's body: a capsule ring with a thin wall, its crown split
-+/// down the middle where the two buttons part. The old heavy ring and
-+/// thick seam filled the face at cell size; this stays open.
++/// The mouse's body: a solid capsule. Every detail on it is a cut, not
++/// a wall: the face is the buttons' area, a split opens the crown, and
++/// the pressed button is what the cuts leave standing. Outlines with
++/// fills inside them read as a pill with an egg yolk; this reads as a
++/// mouse.
 +fn mouse_body() -> Vec<Contour<U>> {
-+    let mut found = ring_wall((0.75, 0.2), (3.45, 5.9), 1.35, 0.45);
-+    found.push(reverse(orient(bar((2.1, 0.2), (2.1, 2.75), 0.17))));
-+    found
++    vec![orient(rounded((0.75, 0.15), (3.45, 5.95), 1.35))]
 +}
 +
-+/// Which half of the mouse's face is the button being pictured: the half
-+/// above the seam, filled from the inner wall to the split.
++/// The crown's split: a cut from just under the edge down to the seam.
++fn mouse_split(from: f64, to: f64) -> Contour<U> {
++    reverse(orient(rounded((1.97, from), (2.23, to), 0.13)))
++}
++
++/// Which half of the mouse's face is the button being pictured: the
++/// other half is cut away, so the pressed one stands solid.
 +fn mouse_part(left: bool, right: bool) -> Vec<Contour<U>> {
 +    let mut found = Vec::new();
 +    if left {
-+        found.push(orient(rounded((1.2, 0.65), (1.9, 2.55), 0.35)));
++        found.push(reverse(orient(rounded((2.35, 0.75), (3.15, 2.4), 0.35))));
 +    }
 +    if right {
-+        found.push(orient(rounded((2.3, 0.65), (3.0, 2.55), 0.35)));
++        found.push(reverse(orient(rounded((1.05, 0.75), (1.85, 2.4), 0.35))));
 +    }
 +    found
 +}
