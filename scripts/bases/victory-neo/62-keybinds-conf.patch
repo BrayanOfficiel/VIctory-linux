@@ -892,7 +892,25 @@
          self.deliver(events);
      }
  
-@@ -1190,6 +1854,10 @@
+@@ -1049,7 +1713,16 @@
+         // With native mouse aiming the camera hook turns the camera: the
+         // mouse on the stick as well would turn it twice.
+         let looked = match look() {
+-            Some(l) if !native => self.look.pad(&l, mouse.as_ref(), now),
++            Some(l) if !native => {
++                // A button the bindings claim presses its binding alone: the
++                // captured mouse's trigger mapping must not add an aim (into
++                // cover) under a bound right click's talk. Motion rides on.
++                let mouse = mouse.map(|m| MouseState {
++                    buttons: device_buttons(m.buttons, &pad_keys()),
++                    ..m
++                });
++                self.look.pad(&l, mouse.as_ref(), now)
++            }
+             _ => PadState::default(),
+         };
+         self.update(devices, MOUSE, mouse.map(Value::Mouse), now, &mut events);
+@@ -1190,6 +1863,10 @@
  /// not).
  #[cfg(windows)]
  fn known_keys() -> Result<(), &'static str> {
@@ -903,7 +921,7 @@
      let bindings_set = std::env::var_os("VICTORY_MNK_BINDINGS").is_some();
      if stock_key_prompts_for(native_mouse_enabled(), bindings_set) {
          Ok(())
-@@ -1207,9 +1875,9 @@
+@@ -1207,9 +1884,9 @@
      let native = native_mouse_enabled();
      let given = pad_keys();
      let mouse = native || (look().is_some() && super::lifecycle::enabled("VICTORY_MOUSE_CAPTURE"));
@@ -915,7 +933,7 @@
      }
      sets
  }
-@@ -1275,9 +1943,18 @@
+@@ -1275,9 +1952,18 @@
      let buttons = mouse.map_or(0, |mouse| mouse.buttons);
      let over = overlay.pad;
      [
@@ -937,7 +955,7 @@
      ]
      .into_iter()
      .filter_map(|(vk, held)| held.then_some(vk))
-@@ -1317,8 +1994,12 @@
+@@ -1317,8 +2003,12 @@
              }
          }
          let drives = |key: &&KeyState| {
@@ -952,7 +970,7 @@
          };
          let held = read
              .keys
-@@ -1332,7 +2013,10 @@
+@@ -1332,7 +2022,10 @@
              (Some(from), Some(to)) => [(to.0 - from.0) as f32, (to.1 - from.1) as f32],
              _ => [0.0; 2],
          };
@@ -964,7 +982,7 @@
              used.push(PromptDevice::Keyboard);
          }
          let Some(device) = self.switch.observe(now, &used) else {
-@@ -1383,7 +2067,12 @@
+@@ -1383,7 +2076,12 @@
  /// then the stand-in pad's own keys. A control nothing drives has none, and
  /// its prompt keeps the title's picture.
  #[cfg_attr(not(windows), allow(dead_code))]
@@ -978,7 +996,7 @@
      use PadControl as C;
      let driving = seat == VehicleSeat::Driver;
      let seat_key = |vk: u8| driving && matches!(vk, 0xA0..=0xA3);
-@@ -1395,7 +2084,10 @@
+@@ -1395,7 +2093,10 @@
          }
      };
      if driving {
@@ -990,7 +1008,7 @@
              let vk = fallback_key(stick);
              if !given_key(vk) {
                  offer(trigger, PadInput::Key(vk));
-@@ -1406,25 +2098,50 @@
+@@ -1406,25 +2107,50 @@
      }
      for &(vk, key) in given.iter().filter(|(vk, _)| !seat_key(*vk)) {
          let control = match key {
@@ -1047,7 +1065,7 @@
              offer(stick, PadInput::MouseMove);
          }
      }
-@@ -1779,7 +2496,10 @@
+@@ -1779,7 +2505,10 @@
              return true;
          }
          state = match deadline {
@@ -1059,7 +1077,7 @@
              Some(deadline) => {
                  let Some(left) = deadline.checked_duration_since(Instant::now()) else {
                      return false;
-@@ -1806,8 +2526,9 @@
+@@ -1806,8 +2535,9 @@
      }
      // SAFETY: checked non-null; the title passes a device id.
      let id = unsafe { &*id };
@@ -1071,7 +1089,7 @@
          Some(device) => {
              // SAFETY: checked non-null.
              unsafe { out.write((device as *const Device).cast()) };
-@@ -1998,9 +2719,18 @@
+@@ -1998,9 +2728,18 @@
      }
  }
  extern "system" fn mouse_state(this: *const Reading, out: *mut MouseState) -> bool {
@@ -1092,7 +1110,7 @@
          return true;
      }
      false
-@@ -2174,7 +2904,10 @@
+@@ -2174,7 +2913,10 @@
  }
  
  pub fn native_mouse_enabled() -> bool {
@@ -1104,7 +1122,7 @@
  }
  
  pub fn mouse_captured() -> bool {
-@@ -2201,7 +2934,10 @@
+@@ -2201,7 +2943,10 @@
      let current = mouse_sensitivity();
      let next = (current * factor).clamp(MIN_MOUSE_SENS, MAX_MOUSE_SENS);
      MOUSE_SENS_BITS.store(next.to_bits(), Ordering::Relaxed);
@@ -1116,7 +1134,7 @@
      next
  }
  
-@@ -2211,7 +2947,16 @@
+@@ -2211,7 +2956,16 @@
      lmb: bool,
      rmb: bool,
      mmb: bool,
@@ -1133,7 +1151,7 @@
      let mmb_btn = if mmb { RIGHT_STICK } else { 0 };
      if seat == VehicleSeat::Driver {
          if wheel_active {
-@@ -2461,6 +3206,60 @@
+@@ -2461,6 +3215,60 @@
      take_mouse_delta_at(block_addr, now())
  }
  
@@ -1194,7 +1212,7 @@
  fn take_mouse_delta_at(block_addr: usize, now_us: u64) -> (i32, i32) {
      if !mouse_captured() {
          RAW_DX.store(0, Ordering::Relaxed);
-@@ -2490,8 +3289,15 @@
+@@ -2490,8 +3298,15 @@
      {
          return (last_dx, last_dy);
      }
@@ -1212,7 +1230,7 @@
      *latch = (block_addr, now_us, dx, dy);
      (dx, dy)
  }
-@@ -2650,7 +3456,11 @@
+@@ -2650,7 +3465,11 @@
      USER_WANT_CAPTURE.store(next, Ordering::SeqCst);
      let in_menu = crate::mousehook::is_menu_or_paused();
      apply_effective_capture(hwnd, should_capture_mouse(true, next, true, in_menu), false);
@@ -1225,7 +1243,7 @@
  }
  
  #[cfg(windows)]
-@@ -2745,20 +3555,20 @@
+@@ -2745,20 +3564,20 @@
      use windows_sys::Win32::Foundation::HWND;
      use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
      use windows_sys::Win32::System::Threading::GetCurrentProcessId;
@@ -1256,7 +1274,7 @@
      };
      use windows_sys::Win32::UI::WindowsAndMessaging::{
          GetForegroundWindow, GetWindowThreadProcessId,
-@@ -2785,12 +3595,16 @@
+@@ -2785,12 +3604,16 @@
              // Load only the installed GameInput DLL. Keep it loaded for the
              // lifetime of the cached, ABI-compatible XInput function pointers.
              unsafe {
@@ -1276,7 +1294,7 @@
                      (Some(get), Some(set)) => Some((
                          std::mem::transmute::<unsafe extern "system" fn() -> isize, GetState>(get),
                          std::mem::transmute::<unsafe extern "system" fn() -> isize, SetState>(set),
-@@ -2846,7 +3660,10 @@
+@@ -2846,7 +3669,10 @@
                  source: PadSource::XInput,
              });
          }
@@ -1288,7 +1306,7 @@
              let seen = |pad: &DetectedPad| pad.vendor == vendor && pad.product == product;
              if !pads.iter().any(seen) {
                  pads.push(DetectedPad {
-@@ -3040,7 +3857,11 @@
+@@ -3040,7 +3866,11 @@
                      if through_shim || system == 0 {
                          tracing::info!(
                              slot,
@@ -1301,7 +1319,7 @@
                              buttons = format_args!("{:#x}", state.Gamepad.wButtons),
                              left_x = state.Gamepad.sThumbLX,
                              right_x = state.Gamepad.sThumbRX,
-@@ -3068,15 +3889,25 @@
+@@ -3068,15 +3898,25 @@
      impl Source for Host {
          fn mouse(&mut self) -> Option<MouseState> {
              let delta = crate::modules::lifecycle::captured_mouse_delta()?;
@@ -1331,7 +1349,7 @@
          }
          fn overlay(&mut self, pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> PadOverlay {
              // Off (`VICTORY_NATIVE_MOUSE` unset): nothing over the pads, and
-@@ -3084,7 +3915,8 @@
+@@ -3084,7 +3924,8 @@
              if !super::native_mouse_enabled() {
                  return PadOverlay::default();
              }
@@ -1341,7 +1359,7 @@
              let prev_f1_open = super::WAS_MENU_OPEN.swap(f1_open, Ordering::Relaxed);
              if f1_open || prev_f1_open {
                  crate::mousehook::sync_vehicle_auto_center_from_env();
-@@ -3118,7 +3950,7 @@
+@@ -3118,7 +3959,7 @@
                  let lmb = lmb_down && !super::SWALLOW_LMB.load(Ordering::Relaxed);
                  let rmb = GetAsyncKeyState(i32::from(VK_RBUTTON)) < 0;
                  let mmb = GetAsyncKeyState(i32::from(VK_MBUTTON)) < 0;
@@ -1350,7 +1368,7 @@
              };
              let wheel = {
                  let mut ws = super::lock(&super::WHEEL_STATE);
-@@ -3188,7 +4020,9 @@
+@@ -3188,7 +4029,9 @@
              // to the pad (the title's start screen) saw nothing.
              if slot == 0 {
                  for vk in scripted() {
@@ -1361,7 +1379,7 @@
                          pad.buttons |= button;
                      }
                  }
-@@ -3230,10 +4064,13 @@
+@@ -3230,10 +4073,13 @@
                  .map(|(i, vk)| KeyState {
                      // A scripted letter is the stand-in pad's key of that
                      // name, where a US layout has it (`pad_key`).
@@ -1379,7 +1397,7 @@
                      virtual_key: vk,
                      // shortcut: no characters (code point 0);
                      // the title reads scan codes and virtual keys only.
-@@ -3254,7 +4091,9 @@
+@@ -3254,7 +4100,9 @@
              };
              // SAFETY: a valid vibration; an empty slot just fails.
              unsafe {
@@ -1390,7 +1408,7 @@
                      set(slot as u32, &speeds);
                  } else {
                      XInputSetState(slot as u32, &speeds);
-@@ -3275,7 +4114,9 @@
+@@ -3275,7 +4123,9 @@
              "Down" => 0x28,
              "Left" => 0x25,
              "Right" => 0x27,
@@ -1401,7 +1419,7 @@
              _ => return None,
          })
      }
-@@ -3328,10 +4169,21 @@
+@@ -3328,10 +4178,21 @@
      fn live_line(line: &str, read: Instant) -> Option<LiveKey> {
          let mut words = line.split_whitespace();
          let vk = key_code(words.next()?)?;
@@ -1426,7 +1444,7 @@
      }
  
      /// Debugging aid for a driver outside the process:
-@@ -3386,21 +4238,33 @@
+@@ -3386,21 +4247,33 @@
          let now = Instant::now();
          let mut keys = KEYS.lock().unwrap_or_else(|e| e.into_inner());
          keys.retain(|k| now < k.from + k.hold);
@@ -1464,7 +1482,7 @@
          assert!(live_line("Shift", t).is_none());
          assert!(live_line("", t).is_none());
      }
-@@ -3468,7 +4332,9 @@
+@@ -3468,7 +4341,9 @@
      struct Fake(Arc<Mutex<FakeHost>>);
  
      impl Source for Fake {
@@ -1475,7 +1493,7 @@
          fn pad_overlay(&mut self) -> PadState {
              self.0.lock().unwrap().overlay
          }
-@@ -3638,12 +4504,18 @@
+@@ -3638,12 +4513,18 @@
              let log = Log::default();
              register(hub, MOUSE_KIND, 2, &log);
              assert!(log.lock().unwrap().is_empty());
@@ -1496,7 +1514,7 @@
              assert!(get(r, &mut got));
              assert_eq!(got, sample);
              assert!(!get(r, std::ptr::null_mut()));
-@@ -3651,7 +4523,10 @@
+@@ -3651,7 +4532,10 @@
              host.lock().unwrap().mouse = None;
              hub.poll();
              assert_eq!(current(hub, MOUSE_KIND, MOUSE), Err(DEVICE_DISCONNECTED));
@@ -1508,7 +1526,7 @@
          }
      }
  
-@@ -3659,19 +4534,59 @@
+@@ -3659,19 +4543,59 @@
      fn mouse_motion_and_buttons_are_suppressed_while_settings_menu_is_open() {
          let mut mouse = MouseState::default();
          let active = apply_mouse_sample(&mut mouse, (12, -5), 0b11, false);
@@ -1572,7 +1590,7 @@
      }
  
      /// A slow hand holds the stick as far as its speed is of `speed`, past
-@@ -3679,7 +4594,13 @@
+@@ -3679,7 +4603,13 @@
      /// soon after the pointer is.
      #[test]
      fn the_captured_mouse_is_the_right_stick() {
@@ -1587,7 +1605,7 @@
          let mut m = MouseLook::default();
          assert_eq!(m.pad(&look, Some(&mouse_at(0, 0)), 0), PadState::default());
          // 8 pixels every 8 ms to the right: 1,000 pixels a second, half the way past the dead zone.
-@@ -3687,8 +4608,20 @@
+@@ -3687,8 +4617,20 @@
          for i in 1..=60 {
              pad = m.pad(&look, Some(&mouse_at(8 * i, 0)), 8_000 * i as u64);
          }
@@ -1610,7 +1628,7 @@
          // The first step is past the dead zone at once, and not a jump to the whole stick.
          let mut first = MouseLook::default();
          first.pad(&look, Some(&mouse_at(0, 0)), 0);
-@@ -3702,18 +4635,31 @@
+@@ -3702,18 +4644,31 @@
          // No mouse (not captured, or the window not in front): nothing, and nothing kept.
          m.pad(&look, Some(&mouse_at(880, 0)), 8_000 * 121);
          assert_eq!(m.pad(&look, None, 8_000 * 122), PadState::default());
@@ -1645,7 +1663,7 @@
          };
          let mut m = MouseLook::default();
          m.pad(&look, Some(&mouse_at(0, 0)), 0);
-@@ -3721,14 +4667,20 @@
+@@ -3721,14 +4676,20 @@
          let (mut sum, mut full) = (0.0, 0);
          for i in 1..=200_i64 {
              let pad = m.pad(&look, Some(&mouse_at(60 * i.min(10), 0)), 8_000 * i as u64);
@@ -1668,7 +1686,7 @@
          // More than the bank holds (half a second of the whole stick: 1,000 pixels) is let go.
          let mut m = MouseLook::default();
          m.pad(&look, Some(&mouse_at(0, 0)), 0);
-@@ -3752,7 +4704,13 @@
+@@ -3752,7 +4713,13 @@
      /// the direction is kept, and the settings turn and scale it.
      #[test]
      fn the_mouse_stick_keeps_the_direction() {
@@ -1683,7 +1701,7 @@
          // 3 left and 4 up every 8 ms, steadily: 625 pixels a second, three parts left to four up.
          let steady = |look: &Look, dx: i64, dy: i64| {
              let mut m = MouseLook::default();
-@@ -3764,14 +4722,27 @@
+@@ -3764,14 +4731,27 @@
              (pad.right_x, pad.right_y)
          };
          let (x, y) = steady(&look, -3, -4);
@@ -1715,7 +1733,7 @@
          let (x, y) = curved.stick(0.25, 1.0, 0.0);
          assert!((x - (0.2 + 0.8 * 0.5)).abs() < 1e-4 && y == 0.0, "{x} {y}");
      }
-@@ -3781,11 +4752,20 @@
+@@ -3781,11 +4761,20 @@
      #[test]
      fn the_mouse_buttons_are_the_triggers() {
          let mut m = MouseLook::default();
@@ -1739,7 +1757,7 @@
      }
  
      /// The mapping is there unless `VICTORY_MOUSE_LOOK=0`, with its numbers
-@@ -3793,11 +4773,19 @@
+@@ -3793,11 +4782,19 @@
      #[test]
      fn the_mouse_look_settings() {
          let env = |pairs: &'static [(&'static str, &'static str)]| {
@@ -1761,7 +1779,7 @@
          let set = Look::from(env(&[
              ("VICTORY_MOUSE_LOOK_SPEED", "4500"),
              ("VICTORY_MOUSE_LOOK_DEADZONE", "15"),
-@@ -3805,9 +4793,25 @@
+@@ -3805,9 +4802,25 @@
              ("VICTORY_MOUSE_LOOK_VERTICAL", "-80"),
              ("VICTORY_MOUSE_LOOK_BANK", "250"),
          ]));
@@ -1790,7 +1808,7 @@
      }
  
      /// `VICTORY_PAD_KEYS`: a key given a button is that button alone, the
-@@ -3818,12 +4822,19 @@
+@@ -3818,12 +4831,19 @@
          // Keys of a US keyboard: a letter of the pad's places comes with its place.
          let down = |vks: &[u8]| -> Vec<KeyState> {
              vks.iter()
@@ -1812,7 +1830,7 @@
          let pc = parse_pad_keys("pc");
          assert_eq!(pc.len(), 9);
          // The PC layout: C looks back and is no trigger, F is Y, Shift runs, Space jumps.
-@@ -3835,15 +4846,28 @@
+@@ -3835,15 +4855,28 @@
          assert_eq!((pad.buttons, pad.left_trigger), (A | RIGHT_SHOULDER, 1.0));
          // Triggers can be given, a later word replaces an earlier one, nonsense is left out.
          let keys = parse_pad_keys("pc, G=RT ,f=lt, nonsense, Q=, 7=Up, F=Down");
@@ -1844,7 +1862,7 @@
          assert_eq!(fallback_with(&[at(0x13, b'R')], &pc).buttons, B);
          // And the tables' letters stay by their place beside the given ones: the key above S walks.
          assert_eq!(fallback_with(&[at(0x11, b'Z')], &pc).left_y, 1.0);
-@@ -3852,11 +4876,28 @@
+@@ -3852,11 +4885,28 @@
      /// The stand-in pad carries the mouse's stick beside the keyboard's keys.
      #[test]
      fn the_stand_in_pad_takes_the_mouse_and_the_keys() {
@@ -1876,7 +1894,7 @@
          let pad = merged(fallback_with(&keys, &[]), mouse);
          assert_eq!((pad.left_y, pad.right_trigger), (1.0, 1.0));
          assert!((pad.right_x - 0.5).abs() < 0.01, "{pad:?}");
-@@ -3943,13 +4984,18 @@
+@@ -3943,13 +4993,18 @@
      }
  
      impl Following {
@@ -1897,7 +1915,7 @@
              std::mem::take(&mut *self.shown.lock().unwrap())
          }
      }
-@@ -3987,15 +5033,16 @@
+@@ -3987,15 +5042,16 @@
              at: 0,
              shown: &SHOWN,
          };
@@ -1922,7 +1940,7 @@
          let rest = Some(PadState::default());
          let pressed = Some(PadState {
              buttons: A,
-@@ -4054,7 +5101,10 @@
+@@ -4054,7 +5110,10 @@
          assert!(counts(space, &pc, VehicleSeat::None, false));
          assert!(counts(space, &[], VehicleSeat::None, true));
          assert!(!counts(shift, &[], VehicleSeat::None, false));
@@ -1934,7 +1952,7 @@
      }
  
      #[test]
-@@ -4080,15 +5130,30 @@
+@@ -4080,15 +5139,30 @@
          assert!(!counts(still, 0.0) && !counts(still, 10.0));
          assert!(counts(still, 30.0));
          for seat in [VehicleSeat::None, VehicleSeat::Driver] {
@@ -1969,7 +1987,7 @@
      }
  
      const RIGHT_STICK_WAYS: [PadControl; 4] = [
-@@ -4188,7 +5253,10 @@
+@@ -4188,7 +5262,10 @@
          use super::{VehicleSeat, prompt_inputs};
          use victory_core::pad::PadInputs;
  
@@ -1981,7 +1999,7 @@
      }
  
      #[test]
-@@ -4230,7 +5298,11 @@
+@@ -4230,7 +5307,11 @@
      #[test]
      fn the_stand_in_pad_reads_letters_by_their_place() {
          // An AZERTY keyboard: the key above S is marked Z, the one left of S is Q.
@@ -1994,7 +2012,7 @@
          let pad = fallback(&[at(0x11, b'Z'), at(0x1E, b'Q')]);
          assert_eq!((pad.left_x, pad.left_y, pad.left_trigger), (-1.0, 1.0, 0.0));
          // Its key marked W is in the bottom row, where the left trigger is; the one marked A is
-@@ -4259,7 +5331,11 @@
+@@ -4259,7 +5340,11 @@
          assert_eq!(pad(hub).left_x, 1.0);
          // A pad is switched on, in any slot: its input arrives, beside the
          // keyboard's, and no device comes or goes.
@@ -2007,7 +2025,7 @@
          hub.poll();
          let p = pad(hub);
          assert_eq!((p.buttons, p.left_x, p.left_y), (A, 1.0, -0.5));
-@@ -4330,7 +5406,16 @@
+@@ -4330,7 +5415,16 @@
          let mut token = 0;
          let context = (&raw const hub.object).cast_mut().cast();
          assert_eq!(
@@ -2025,7 +2043,7 @@
              S_OK
          );
          host.lock().unwrap().pads[1] = Some(PadState::default());
-@@ -4339,7 +5424,10 @@
+@@ -4339,7 +5433,10 @@
              std::thread::sleep(Duration::from_millis(1));
          }
          let unregister = slot::<extern "system" fn(This, u64, u64) -> bool, _>(&hub.object, 0x68);
@@ -2037,7 +2055,7 @@
          let leave = std::thread::spawn(|| {
              std::thread::sleep(Duration::from_millis(50));
              LEAVE.store(true, Ordering::SeqCst);
-@@ -4567,10 +5655,12 @@
+@@ -4567,10 +5664,12 @@
          let pulse1 = step_radial_wheel(&mut ws, true, 0, 0, 0.008, ctx_held(36_000, 116, 20_000));
          assert_eq!(pulse1.rt_override, Some(1.0));
          // Before 45ms, even with sim advance + delivery, Pulse holds 1.0.
@@ -2052,7 +2070,7 @@
          assert_eq!(pulse1_slow.rt_override, Some(1.0));
          // Once >= 45ms AND sim frame advanced AND delivered: Gap(0.0).
          let gap1 = step_radial_wheel(&mut ws, true, 0, 0, 0.008, ctx_held(90_000, 166, 36_000));
-@@ -4614,6 +5704,74 @@
+@@ -4614,6 +5713,74 @@
      }
  
      #[test]
@@ -2127,7 +2145,7 @@
      fn driver_vs_passenger_seat_remaps_throttle_pitch_and_mouse_buttons() {
          let keys = vec![key(b'W'), key(b'F'), key(0x20), key(0xA0), key(0xA2)];
          // On foot / passenger: W drives left_y, LShift/LCtrl press L3/R3.
-@@ -4626,7 +5784,11 @@
+@@ -4626,7 +5793,11 @@
          assert_eq!(passenger, on_foot);
  
          // Driver: W/S -> RT/LT, disconnected from left_y; LShift/LCtrl -> left_y (+1/-1) with L3/R3 suppressed; F -> L3 horn kept.
@@ -2140,7 +2158,7 @@
          assert_eq!(driver.right_trigger, 1.0);
          assert_eq!(driver.left_trigger, 0.0);
          assert_eq!(driver.left_y, 0.0);
-@@ -4637,31 +5799,35 @@
+@@ -4637,31 +5808,35 @@
          assert_eq!(driver_brake.left_y, -1.0);
          assert_eq!(driver_brake.buttons, 0); // LCtrl -> R3 suppressed
  
@@ -2182,7 +2200,7 @@
              (RIGHT_STICK, 1.0, 1.0)
          );
  
-@@ -4730,7 +5896,10 @@
+@@ -4730,7 +5905,10 @@
              assert!(!native_switch(Some(OsStr::new(off))), "{off:?}");
          }
          assert!(native_switch(Some(OsStr::new("1"))));
@@ -2194,7 +2212,7 @@
      }
  
      /// The switch unset: Neo's mouse look turns the stand-in pad's right
-@@ -4738,7 +5907,10 @@
+@@ -4738,7 +5916,10 @@
      /// camera hook (no second turn) and upstream's shooter keys are there.
      #[test]
      fn unset_native_mouse_keeps_neos_mouse_look_and_keys() {
@@ -2206,7 +2224,7 @@
          let stick = |hub: &'static Hub, host: &Arc<Mutex<FakeHost>>| {
              host.lock().unwrap().mouse = Some(mouse_at(0, 0));
              hub.poll();
-@@ -4762,4 +5934,64 @@
+@@ -4762,4 +5943,64 @@
          assert_eq!((native.right_x, native.right_y), (0.0, 0.0), "{native:?}");
          assert_eq!(native.buttons, A);
      }
