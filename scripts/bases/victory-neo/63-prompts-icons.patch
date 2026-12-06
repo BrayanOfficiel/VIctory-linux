@@ -284,7 +284,7 @@ literal 0
 HcmV?d00001
 
 diff --git a/crates/victory-game/src/prompts.rs b/crates/victory-game/src/prompts.rs
-index 78c9a15..b6d879a 100644
+index 78c9a15..656f44e 100644
 --- a/crates/victory-game/src/prompts.rs
 +++ b/crates/victory-game/src/prompts.rs
 @@ -24,8 +24,16 @@ use victory_formats::gfx::{
@@ -541,7 +541,7 @@ index 78c9a15..b6d879a 100644
      #[test]
      fn a_class_name_gives_the_number_after_its_last_underscore() {
          assert_eq!(icon_number(b"icon_12"), Some(12));
-@@ -1209,4 +1298,166 @@ mod tests {
+@@ -1209,4 +1298,173 @@ mod tests {
          let stock = super::Look::Keys(PadInputs::stock());
          assert_eq!(stock.draw(&movie, &square), key_caps(&movie, &square));
      }
@@ -589,7 +589,7 @@ index 78c9a15..b6d879a 100644
 +        let show = |inputs: &PadInputs| -> Vec<Option<Sheet>> {
 +            ICONS
 +                .iter()
-+                .map(|(_, controls)| input_labels(controls, inputs).and_then(|keys| cell(keys)))
++                .map(|(_, controls)| input_labels(controls, inputs).and_then(cell))
 +                .collect()
 +        };
 +        let mut moused = PadInputs::stock();
@@ -624,7 +624,14 @@ index 78c9a15..b6d879a 100644
 +                    continue;
 +                };
 +                let at = (GAP + column * (CELL + GAP), GAP + row * (CELL + GAP));
-+                paint_polys(&mut image, width, at, &[back.clone()], BACK, CELL);
++                paint_polys(
++                    &mut image,
++                    width,
++                    at,
++                    std::slice::from_ref(back),
++                    BACK,
++                    CELL,
++                );
 +                if !front.is_empty() {
 +                    paint_polys(&mut image, width, at, front, FRONT, CELL);
 +                }
@@ -1345,7 +1352,7 @@ index 9271c18..f3cce96 100644
  }
 diff --git a/crates/victory-game/src/prompts/glyphs.rs b/crates/victory-game/src/prompts/glyphs.rs
 new file mode 100644
-index 0000000..74effba
+index 0000000..ffdb64b
 --- /dev/null
 +++ b/crates/victory-game/src/prompts/glyphs.rs
 @@ -0,0 +1,698 @@
@@ -1726,27 +1733,27 @@ index 0000000..74effba
 +        '\u{2193}' => (arrow(std::f64::consts::FRAC_PI_2 * 2.0), 4.4),
 +        '\u{E000}' => {
 +            let mut found = mouse_body();
-+            found.push(mouse_split(0.35, 2.45));
++            found.push(mouse_split(0.75, 2.6));
 +            found.extend(mouse_part(true, false));
 +            (found, 5.2)
 +        }
 +        '\u{E001}' => {
 +            let mut found = mouse_body();
-+            found.push(mouse_split(0.35, 2.45));
++            found.push(mouse_split(0.75, 2.6));
 +            found.extend(mouse_part(false, true));
 +            (found, 5.2)
 +        }
 +        '\u{E002}' => {
 +            let mut found = mouse_body();
-+            found.push(mouse_split(0.35, 0.8));
++            found.push(mouse_split(0.75, 1.25));
 +            // The wheel: a slot cut where the split stops, so the two
 +            // never overlap (two cuts crossing would refill the gap).
-+            found.push(reverse(orient(rounded((1.95, 0.95), (2.25, 2.35), 0.14))));
++            found.push(reverse(orient(rounded((1.92, 1.4), (2.28, 2.62), 0.15))));
 +            (found, 5.2)
 +        }
 +        '\u{E003}' => {
 +            let mut found = mouse_body();
-+            found.push(mouse_split(0.35, 2.45));
++            found.push(mouse_split(0.75, 2.6));
 +            found.extend(mouse_motion());
 +            (found, 6.4)
 +        }
@@ -1809,7 +1816,7 @@ index 0000000..74effba
 +/// fills inside them read as a pill with an egg yolk; this reads as a
 +/// mouse.
 +fn mouse_body() -> Vec<Contour<U>> {
-+    vec![orient(rounded((0.75, 0.15), (3.45, 5.95), 1.35))]
++    vec![orient(rounded((0.5, 0.55), (3.7, 5.55), 1.45))]
 +}
 +
 +/// The crown's split: a cut from just under the edge down to the seam.
@@ -1822,10 +1829,10 @@ index 0000000..74effba
 +fn mouse_part(left: bool, right: bool) -> Vec<Contour<U>> {
 +    let mut found = Vec::new();
 +    if left {
-+        found.push(reverse(orient(rounded((2.35, 0.75), (3.15, 2.4), 0.35))));
++        found.push(reverse(orient(rounded((2.45, 0.95), (3.35, 2.55), 0.35))));
 +    }
 +    if right {
-+        found.push(reverse(orient(rounded((1.05, 0.75), (1.85, 2.4), 0.35))));
++        found.push(reverse(orient(rounded((0.85, 0.95), (1.75, 2.55), 0.35))));
 +    }
 +    found
 +}
@@ -1833,8 +1840,8 @@ index 0000000..74effba
 +/// The mouse's motion: one slim chevron beside the body.
 +fn mouse_motion() -> Vec<Contour<U>> {
 +    vec![
-+        orient(bar((4.25, 1.95), (5.2, 3.05), 0.24)),
-+        orient(bar((5.2, 3.05), (4.25, 4.15), 0.24)),
++        orient(bar((4.1, 2.0), (5.1, 3.05), 0.24)),
++        orient(bar((5.1, 3.05), (4.1, 4.1), 0.24)),
 +    ]
 +}
 +
