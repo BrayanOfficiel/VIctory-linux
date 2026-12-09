@@ -26,17 +26,34 @@ controls of an aircraft only.
 
 ## Install the published build
 
-The release of this repository named after larp holds the files this build
-changes: `bin/larp.exe`, `bin/keybinds-editor.exe`, `linux/` and
-`docs/keybinds.example.conf`.
+```sh
+curl -fsSL https://raw.githubusercontent.com/BrayanOfficiel/VIctory-linux/main/scripts/install-larp.sh | bash
+```
 
-1. Download larp's `larp-v1.2.6-linux-rc.1-linux-FULL.zip` from
-   [its releases](https://github.com/larpcity/larp/releases) and extract it.
-2. Extract this repository's archive over the `Larp` folder, replacing files.
-3. Follow `README-LINUX.txt` in that folder (`linux/setup.sh`, then
-   `linux/run.sh`).
+`scripts/install-larp.sh` downloads larp's `larp-v1.2.6-linux-rc.1-linux-FULL.zip`
+and this repository's archive of the files the build changes, checks both
+against their SHA-256, extracts the second over the first into `~/Games/Larp`
+and runs larp's `linux/setup.sh`. It adds a launcher to the applications menu
+and to the desktop folder, and leaves an existing launcher alone.
 
-`linux/keybinds-editor.sh` opens the editor under the same Proton.
+| Option | Effect |
+| --- | --- |
+| `--dir <folder>` | Where the `Larp` folder goes |
+| `--game <path>` | The title's executable or its folder, saved for `linux/run.sh` in `~/.config/larp/linux.env` unless one is saved already |
+| `--name <name>`, `--icon <file>` | The launcher's name and picture |
+| `--no-shortcut`, `--no-setup` | No launcher, no `linux/setup.sh` |
+
+To pass options, download the script and run it, or end the line above with
+`bash -s -- --game /path/to/the/title`.
+
+The launcher needs the title's path saved. `linux/run.sh /path/to/the/title`
+starts it without one, and `linux/keybinds-editor.sh` opens the editor under
+the same Proton.
+
+By hand, the same result: extract larp's archive, extract this repository's
+(release `larp-v1.2.6-linux-rc.1-1`: `bin/larp.exe`, `bin/keybinds-editor.exe`,
+`linux/` and `docs/keybinds.example.conf`) into its `Larp` folder, replacing
+files, then follow `README-LINUX.txt` there.
 
 ## Build it
 
@@ -61,3 +78,6 @@ RX 6950 XT (RADV, Mesa 26.3.1), CachyOS, Proton Experimental
 locked in `F10`, and the editor shows `F10` for the others. Not run on an
 NVIDIA card. `linux/keybinds-editor.sh` was checked with a stand-in for
 `umu-run` and not under Proton. The editor itself was run under Wine.
+`scripts/install-larp.sh` was run against both archives without `linux/setup.sh`.
+`scripts/tests/install-larp.test.sh` runs it against stand-in archives in a
+throwaway home.
