@@ -120,7 +120,10 @@ impl HeapRefusal {
                 align,
                 "no free APU device-address range fits the request"
             ),
+            #[cfg(windows)]
             Self::HostAllocator { len_bytes } => super::xmem::report_allocator_refusal(len_bytes),
+            #[cfg(not(windows))]
+            Self::HostAllocator { .. } => {}
         }
     }
 }

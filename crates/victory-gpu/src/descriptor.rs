@@ -65,6 +65,7 @@ pub(crate) struct Heap {
     written: Option<crate::watch::Tracked>,
 }
 
+#[cfg(windows)]
 pub(crate) use host::fallback_samplers;
 
 /// A title heap's host copy.

@@ -1780,7 +1780,10 @@ fn candidates() -> Vec<Owned> {
 /// up at (`frame`, `now`): every one idle for [`IDLE_FRAMES`] and
 /// [`IDLE_MS`], then the least recently used others until `over` bytes are
 /// gone (indices).
+#[cfg_attr(not(windows), allow(dead_code))]
 fn choose(uses: &[(u64, u64, u64)], frame: u64, now: u64, over: u64) -> Vec<usize> {
+    #[cfg(not(windows))]
+    let (IDLE_FRAMES, IDLE_MS) = (300u64, 120_000u64);
     let idle = |&(f, ms, _): &(u64, u64, u64)| {
         frame.saturating_sub(f) >= IDLE_FRAMES && now.saturating_sub(ms) >= IDLE_MS
     };
