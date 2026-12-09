@@ -62,7 +62,7 @@ for tool in curl unzip sha256sum; do
 done
 
 downloads="$(mktemp -d)"
-trap 'rm -rf "$downloads"' EXIT
+trap 'rm -rf "${downloads:?}"' EXIT
 
 fetch() { # fetch <url> <sha256> <file>
     echo "Downloading $(basename "$1")"
