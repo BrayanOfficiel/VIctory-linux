@@ -1888,6 +1888,7 @@ mod host {
             // cursor had wandered, and a full lean never hits a screen
             // edge. Without aim the desktop keeps the cursor; we only
             // watch where it got to, so a menu click survives.
+            // SAFETY: a plain query.
             let hwnd = unsafe { GetForegroundWindow() };
             let mut rc = RECT {
                 left: 0,
