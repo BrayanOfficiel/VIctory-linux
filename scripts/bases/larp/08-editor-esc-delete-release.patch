@@ -1,0 +1,223 @@
+diff --git a/apps/keybinds-editor/src/conf.rs b/apps/keybinds-editor/src/conf.rs
+index 577dd18..baca5d7 100644
+--- a/apps/keybinds-editor/src/conf.rs
++++ b/apps/keybinds-editor/src/conf.rs
+@@ -100,6 +100,21 @@ pub fn fresh(template: &str) -> String {
+     out
+ }
+ 
++/// Takes every line of the action out of the file, so the button goes
++/// back to `controls.ini` and F10. The other lines stay as written.
++pub fn release(text: &mut String, action: &str) {
++    let want = canon(action);
++    let kept: Vec<&str> = text
++        .lines()
++        .filter(|line| assignment(line).is_none_or(|(name, _)| canon(name) != want))
++        .collect();
++    let mut out = kept.join("\n");
++    if text.ends_with('\n') && !kept.is_empty() {
++        out.push('\n');
++    }
++    *text = out;
++}
++
+ /// Rewrites the action's line to bind exactly these keys, or adds one at
+ /// the end. Every action ends the call with one line: a duplicate of ours
+ /// goes, and so does a second line for any other action, since the editor
+@@ -298,6 +313,24 @@ mod tests {
+         assert_eq!(text, "Layout = us\nA = E\nmenu = Esc\n");
+     }
+ 
++    #[test]
++    fn a_released_button_loses_every_line_and_nothing_else() {
++        let mut text = "# keep\nmenu = Esc\nA = K # mine\nSTART = P\nB = R\nLB = \n".to_owned();
++        release(&mut text, "Start");
++        assert_eq!(text, "# keep\nA = K # mine\nB = R\nLB = \n");
++        assert!(managed(&text, "Start"));
++        release(&mut text, "LB");
++        assert_eq!(
++            text, "# keep\nA = K # mine\nB = R\n",
++            "an empty line goes too"
++        );
++        release(&mut text, "Y");
++        assert_eq!(text, "# keep\nA = K # mine\nB = R\n", "nothing to take");
++        let mut back = "Back = V\nview = M\nA = K".to_owned();
++        release(&mut back, "View");
++        assert_eq!(back, "A = K");
++    }
++
+     #[test]
+     fn a_new_file_keeps_the_examples_words_but_no_button() {
+         let example = include_str!("../../../docs/keybinds.example.conf");
+diff --git a/apps/keybinds-editor/src/main.rs b/apps/keybinds-editor/src/main.rs
+index c0be6f0..164ff17 100644
+--- a/apps/keybinds-editor/src/main.rs
++++ b/apps/keybinds-editor/src/main.rs
+@@ -2,8 +2,10 @@
+ //!
+ //! The `keybinds.conf` editor: the pad picture with a clickable box per
+ //! action, wired to its dot by a gray line, over a generated VI dusk
+-//! backdrop. Click a box to listen: keys add to its line, a click on the
+-//! box binds that mouse button, Delete unbinds, Esc ends. A key held down
++//! backdrop. Click a box to listen: a key, Esc and Delete included, becomes
++//! its line, a click on the box binds that mouse button, a click elsewhere
++//! ends. The cross in a box, or a right click on it, takes the line out
++//! and hands the button back to F10. A key held down
+ //! lights every action wearing it for exactly as long as it stays down,
+ //! so several keys down light several boxes at once. The cursor on the
+ //! right stick's dots is the mouse aiming like I/J/K/L do. Native Rust
+@@ -262,10 +264,11 @@ impl Editor {
+         self.write();
+     }
+ 
+-    fn unbind(&mut self, action: &'static str, keep_listening: bool) {
+-        conf::set_binding(&mut self.text, action, &[]);
++    /// The action's line goes: the button is F10's again.
++    fn release(&mut self, action: &'static str) {
++        conf::release(&mut self.text, action);
+         self.write();
+-        self.selected = keep_listening.then_some(action);
++        self.selected = None;
+     }
+ 
+     fn write(&mut self) {
+@@ -782,6 +785,23 @@ fn gear_rect(chip: &Rect) -> Rect {
+     )
+ }
+ 
++/// The cross that hands a button back to F10: two strokes, as flat as the
++/// gear.
++fn draw_cross(painter: &egui::Painter, at: Pos2, r: f32, color: Color32) {
++    for d in [Vec2::new(r, r), Vec2::new(r, -r)] {
++        painter.line_segment([at - d, at + d], Stroke::new(1.5_f32, color));
++    }
++}
++
++/// The cross's click square, hung inside the chip's right edge, across the
++/// box from the gear.
++fn release_rect(chip: &Rect) -> Rect {
++    Rect::from_center_size(
++        pos2(chip.max.x - 16.0, chip.center().y),
++        Vec2::new(24.0, 24.0),
++    )
++}
++
+ /// The trigger's smoothing: rise and fall in milliseconds, snap as the
+ /// percent clamped off both ends (0 clamps neither). The line's three
+ /// numbers, `on` for the shipped defaults, or zeros for
+@@ -933,22 +953,16 @@ impl eframe::App for Editor {
+             self.held.clear();
+         }
+ 
+-        // The keyboard: while a box listens it adds to its line, Delete
+-        // empties the line, Esc ends.
++        // The keyboard: while a box listens, any key it can name, Esc and
++        // Delete included, becomes its line. A click elsewhere ends it.
+         if let Some(action) = listening
+             && let Some(key) = pressed_key
+         {
+-            match key {
+-                "Delete" => self.unbind(action, true),
+-                "Escape" | "Esc" => self.selected = None,
+-                _ => {
+-                    // One key per listen: the box takes it as its whole
+-                    // binding, falls silent, and the chip shows it at
+-                    // once. No unseen pile waits on the next click.
+-                    self.set_key(action, key);
+-                    self.selected = None;
+-                }
+-            }
++            // One key per listen: the box takes it as its whole binding,
++            // falls silent, and the chip shows it at once. No unseen pile
++            // waits on the next click.
++            self.set_key(action, key);
++            self.selected = None;
+             ctx.request_repaint();
+         }
+ 
+@@ -1092,6 +1106,21 @@ impl eframe::App for Editor {
+                 let keys = conf::bound_keys(&self.text, action);
+                 let bound = keys.join(" ");
+                 let bound_color = if keys.is_empty() { DIM } else { GOLD };
++                // A button the file names wears the cross that hands it
++                // back to F10; its keys step left of it.
++                let releasable = !selected && !conf::managed(&self.text, action);
++                let value_right = chip.max.x - if releasable { 30.0 } else { 10.0 };
++                if releasable {
++                    let cross_hover = response
++                        .hover_pos()
++                        .is_some_and(|p| release_rect(chip).contains(p));
++                    draw_cross(
++                        &painter,
++                        pos2(chip.max.x - 16.0, chip.center().y),
++                        4.0,
++                        if cross_hover { INK } else { DIM },
++                    );
++                }
+                 if selected {
+                     // The box listens: the hint, then the keys it holds.
+                     painter.text(
+@@ -1113,7 +1142,7 @@ impl eframe::App for Editor {
+                 } else if keys.is_empty() {
+                     // Unbound: the empty set, drawn - a ring with a
+                     // slash, not the character, which never sits right.
+-                    let c = pos2(chip.max.x - 16.5, chip.center().y);
++                    let c = pos2(value_right - 6.5, chip.center().y);
+                     let d = 5.5_f32 * 0.75;
+                     painter.circle_stroke(c, 5.5, Stroke::new(1.5_f32, bound_color));
+                     painter.line_segment(
+@@ -1122,7 +1151,7 @@ impl eframe::App for Editor {
+                     );
+                 } else {
+                     painter.text(
+-                        pos2(chip.max.x - 10.0, chip.center().y),
++                        pos2(value_right, chip.center().y),
+                         Align2::RIGHT_CENTER,
+                         bound,
+                         FontId::monospace(12.5),
+@@ -1325,7 +1354,22 @@ impl eframe::App for Editor {
+                             .map(|(a, _, _)| *a)
+                     })
+                     .flatten();
+-                if let Some(action) = gear {
++                let cross = response
++                    .clicked()
++                    .then(|| {
++                        chips
++                            .iter()
++                            .find(|(a, c, _)| {
++                                self.selected != Some(*a)
++                                    && !conf::managed(&self.text, a)
++                                    && release_rect(c).contains(pos)
++                            })
++                            .map(|(a, _, _)| *a)
++                    })
++                    .flatten();
++                if let Some(action) = cross {
++                    self.release(action);
++                } else if let Some(action) = gear {
+                     // The cog opens (or closes) the trigger's smoothing.
+                     self.smooth_open = (self.smooth_open != Some(action)).then_some(action);
+                     self.sm_value = 0.0;
+@@ -1338,7 +1382,7 @@ impl eframe::App for Editor {
+                     match hit {
+                         Some((action, _, _)) if response.secondary_clicked() => {
+                             let action = *action;
+-                            self.unbind(action, false)
++                            self.release(action)
+                         }
+                         Some((action, _, _)) => {
+                             let action = *action;
+diff --git a/docs/controls-and-input.md b/docs/controls-and-input.md
+index f735fb7..d2b47be 100644
+--- a/docs/controls-and-input.md
++++ b/docs/controls-and-input.md
+@@ -85,7 +85,7 @@ Details:
+ - In `F10` → Controls, the rows of the actions the file names show `file` and cannot be rebound there. The profile row adds `+ keybinds.conf`.
+ - Key-cap prompts show the keys read at start. An edit reaches them at the next start.
+ - With `LARP_CONTROLS=pad` the file has no effect. A key bound in both files performs both actions.
+-- The graphical editor `keybinds-editor.exe` (built by `linux/build.sh`, or `cargo build --release -p keybinds-editor`) edits the file the game reads when it sits beside `larp.exe`: click an action, then press a key. Without a file, it starts from the example's comments and options and writes only the actions bound in it. An action the file does not name shows `F10`. On Linux, `linux/keybinds-editor.sh` opens it under the Proton of `linux/run.sh` and edits `keybinds.conf` in the data directory (`~/.local/share/larp` by default), which `linux/run.sh` passes to larp.
++- The graphical editor `keybinds-editor.exe` (built by `linux/build.sh`, or `cargo build --release -p keybinds-editor`) edits the file the game reads when it sits beside `larp.exe`: click an action, then press a key (`Esc` and `Delete` included; a click elsewhere cancels). The `×` in an action's box, or a right click on it, removes the action's line and gives the action back to `controls.ini` and `F10`. Without a file, it starts from the example's comments and options and writes only the actions bound in it. An action the file does not name shows `F10`. On Linux, `linux/keybinds-editor.sh` opens it under the Proton of `linux/run.sh` and edits `keybinds.conf` in the data directory (`~/.local/share/larp` by default), which `linux/run.sh` passes to larp.
+ 
+ The `keybinds.conf` format and its reader come from VIctory-linux, written by dapsvi (GPL-3.0-or-later).
+ 

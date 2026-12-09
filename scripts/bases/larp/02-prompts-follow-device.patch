@@ -1,0 +1,3610 @@
+diff --git a/apps/larp/src/run.rs b/apps/larp/src/run.rs
+index 5c11556..7ed0bec 100644
+--- a/apps/larp/src/run.rs
++++ b/apps/larp/src/run.rs
+@@ -149,33 +149,44 @@ pub fn run(
+     //   LARP_PROMPTS=keys|keycaps|keyboard|kb: force PC keyboard key-cap prompts
+     //   LARP_PROMPTS=xbox: keep stock Xbox prompts
+     {
+-        let style = match prompts_asked(std::env::var_os("LARP_PROMPTS").as_deref()) {
++        use larp_core::pad::PromptFamily;
++        use larp_game::prompts::Style;
++        use larp_hle::modules::gameinput;
++        let asked = prompts_asked(std::env::var_os("LARP_PROMPTS").as_deref());
++        let style = match asked {
+             PromptsAsked::Auto => auto_prompt_style(),
+             PromptsAsked::Xbox => None,
+             PromptsAsked::Forced(style) => Some(style),
+         };
+-        if let Some(style) = style {
+-            let label = match style {
+-                larp_game::prompts::Style::PlayStation => "PlayStation symbols",
+-                larp_game::prompts::Style::KeyCaps => "Keyboard key caps",
++        let follow = prompts_live(
++            asked,
++            std::env::var_os("LARP_PROMPTS_LIVE").as_deref(),
++            gameinput::mouse::controls_mode(),
++        );
++        if style.is_some() || follow {
++            let (label, first) = match style {
++                Some(Style::PlayStation) => ("PlayStation symbols", PromptFamily::PlayStation),
++                Some(Style::KeyCaps) => ("Keyboard key caps", PromptFamily::Keys),
++                None => ("Xbox pictures", PromptFamily::Xbox),
+             };
+-            
+-            if style == larp_game::prompts::Style::KeyCaps
+-                && larp_hle::modules::gameinput::mouse::mnk_enabled()
+-            {
+-                larp_game::prompts::use_bound_keys(
+-                    larp_hle::modules::gameinput::mouse::bound_keys(),
+-                );
++
++            if (style == Some(Style::KeyCaps) || follow) && gameinput::mouse::mnk_enabled() {
++                larp_game::prompts::use_bound_keys(gameinput::mouse::bound_keys());
+             }
+-            
++
+             if let Some(b) = build {
+-                match unsafe { larp_game::prompts::hook::install(&image, b.key_prompts, style) } {
+-                    Ok(()) => println!("prompts        {label}: hook placed"),
++                let live = follow.then_some(first);
++                match unsafe { larp_game::prompts::hook::install(&image, b.key_prompts, style, live) } {
++                    Ok(true) => {
++                        println!("prompts        {label}: hook placed, following the device in use");
++                        gameinput::follow_prompts(first, larp_game::prompts::hook::show_family);
++                    }
++                    Ok(false) => println!("prompts        {label}: hook placed"),
+                     Err(refused) => println!("prompts        {label}: {refused}"),
+                 }
+             }
+         }
+-        larp_hle::modules::gameinput::install_dualsense_triggers();
++        gameinput::install_dualsense_triggers();
+     }
+     // Reserve a virtual-only cushion below 4 GiB before the host D3D12 device
+     // (e.g. AMD `amdxc64.dll`) is created, so the title's 32-bit descriptor
+@@ -724,6 +735,24 @@ fn prompts_asked(value: Option<&std::ffi::OsStr>) -> PromptsAsked {
+     }
+ }
+ 
++/// Whether the prompts follow the device in use while the title runs:
++/// `live` is `LARP_PROMPTS_LIVE` (on unless it says off), `asked` is
++/// `LARP_PROMPTS`, which must not force a style, and `mode` is
++/// `LARP_CONTROLS`, which must not force the controls.
++fn prompts_live(
++    asked: PromptsAsked,
++    live: Option<&std::ffi::OsStr>,
++    mode: larp_hle::modules::gameinput::mouse::ControlsMode,
++) -> bool {
++    use larp_hle::modules::gameinput::mouse::ControlsMode;
++    let words = ["on", "1", "true", "yes", "off", "0", "false", "no"];
++    let off = matches!(
++        larp_core::switch::word_in("LARP_PROMPTS_LIVE", live, &words),
++        Some("off" | "0" | "false" | "no")
++    );
++    !off && asked == PromptsAsked::Auto && mode == ControlsMode::Auto
++}
++
+ /// The prompt style `LARP_PROMPTS=auto` picks, once at start: key caps when
+ /// mouse & keyboard is asked for (`LARP_CONTROLS=mnk`) or no controller is
+ /// connected, PlayStation symbols for a DualSense/DS4, else the stock Xbox
+@@ -774,7 +803,7 @@ fn pick_prompt_style(
+ 
+ #[cfg(test)]
+ mod prompt_style_tests {
+-    use super::{PromptsAsked, pick_prompt_style, prompts_asked};
++    use super::{PromptsAsked, pick_prompt_style, prompts_asked, prompts_live};
+     use larp_game::prompts::Style;
+     use larp_hle::modules::gameinput::mouse::ControlsMode;
+     use std::ffi::OsStr;
+@@ -801,6 +830,27 @@ mod prompt_style_tests {
+         }
+     }
+ 
++    #[test]
++    fn prompts_follow_the_device_unless_told_not_to_a_style_is_forced_or_the_controls_are() {
++        fn live(v: &str) -> Option<&OsStr> {
++            Some(OsStr::new(v))
++        }
++        assert!(prompts_live(PromptsAsked::Auto, None, ControlsMode::Auto), "unset");
++        assert!(prompts_live(PromptsAsked::Auto, live("on"), ControlsMode::Auto));
++        for v in ["off", " OFF ", "0", "false", "no"] {
++            assert!(!prompts_live(PromptsAsked::Auto, live(v), ControlsMode::Auto), "{v:?}");
++        }
++        for asked in [
++            PromptsAsked::Xbox,
++            PromptsAsked::Forced(Style::PlayStation),
++            PromptsAsked::Forced(Style::KeyCaps),
++        ] {
++            assert!(!prompts_live(asked, None, ControlsMode::Auto), "{asked:?}");
++        }
++        assert!(!prompts_live(PromptsAsked::Auto, None, ControlsMode::Mnk), "mnk");
++        assert!(!prompts_live(PromptsAsked::Auto, None, ControlsMode::Pad), "pad");
++    }
++
+     #[test]
+     fn mouse_and_keyboard_asked_for_shows_key_caps_even_with_pads() {
+         assert_eq!(pick_prompt_style(ControlsMode::Mnk, || true, || true), Some(Style::KeyCaps));
+diff --git a/crates/larp-core/src/pad.rs b/crates/larp-core/src/pad.rs
+index 3b55a35..f0a7afa 100644
+--- a/crates/larp-core/src/pad.rs
++++ b/crates/larp-core/src/pad.rs
+@@ -4,6 +4,8 @@
+ //! the player names the key from it, so both agree. It knows nothing of
+ //! readings or devices.
+ 
++use std::time::Duration;
++
+ /// The Windows virtual key of Backspace.
+ pub const VK_BACK: u8 = 0x08;
+ /// The Windows virtual key of Tab.
+@@ -138,9 +140,194 @@ pub fn letter_in_layout(letter: u8, scan_to_vk: impl Fn(u32) -> u32) -> u8 {
+     }
+ }
+ 
++/// The family of pictures the prompts show.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum PromptFamily {
++    /// The title's own pictures.
++    Xbox,
++    /// PlayStation pictures.
++    PlayStation,
++    /// Key caps of the keyboard and the mouse.
++    Keys,
++}
++
++/// A pad's state, for [`PadWatch`]: triggers 0 to 1, stick axes -1 to 1.
++#[derive(Clone, Copy, Debug, Default, PartialEq)]
++pub struct PadPose {
++    pub buttons: u32,
++    pub triggers: [f32; 2],
++    /// Left then right, x then y.
++    pub sticks: [[f32; 2]; 2],
++}
++
++/// A stick counts as pushed past this, and as let go below
++/// [`STICK_RELEASED`]: between the two it stays what it was, so a stick that
++/// drifts around one limit does not count over and over.
++const STICK_PUSHED: f32 = 0.35;
++const STICK_RELEASED: f32 = 0.2;
++/// How far a pushed stick moves to count as used again.
++const STICK_MOVED: f32 = 0.15;
++/// The same two limits for a trigger.
++const TRIGGER_PULLED: f32 = 0.25;
++const TRIGGER_RELEASED: f32 = 0.1;
++
++/// Tells when the player uses a pad: a button newly pressed, a trigger newly
++/// pulled, or a stick moved outside its dead zone. A control merely held, or
++/// a stick at rest off its centre, is not use.
++#[derive(Clone, Debug, Default)]
++pub struct PadWatch {
++    /// The last pose; `None` while the pad is absent.
++    buttons: Option<u32>,
++    pulled: [bool; 2],
++    /// Where each pushed stick was last counted; `None` for one let go.
++    pushed: [Option<[f32; 2]>; 2],
++}
++
++fn distance(a: [f32; 2], b: [f32; 2]) -> f32 {
++    (a[0] - b[0]).hypot(a[1] - b[1])
++}
++
++impl PadWatch {
++    /// Whether the pad, now in `pose` (`None` when absent), was used since
++    /// the last call. The first pose of a pad is where it starts, not use.
++    pub fn used(&mut self, pose: Option<&PadPose>) -> bool {
++        let Some(pose) = pose else {
++            *self = Self::default();
++            return false;
++        };
++        let before = self.buttons.replace(pose.buttons);
++        let mut used = before.is_some_and(|before| pose.buttons & !before != 0);
++        for (pulled, &value) in self.pulled.iter_mut().zip(&pose.triggers) {
++            let was = *pulled;
++            *pulled = value > if was { TRIGGER_RELEASED } else { TRIGGER_PULLED };
++            used |= *pulled && !was;
++        }
++        for (pushed, &at) in self.pushed.iter_mut().zip(&pose.sticks) {
++            let reach = distance(at, [0.0; 2]);
++            match *pushed {
++                Some(_) if reach < STICK_RELEASED => *pushed = None,
++                Some(from) if distance(at, from) < STICK_MOVED => {}
++                None if reach < STICK_PUSHED => {}
++                Some(_) | None => {
++                    *pushed = Some(at);
++                    used = true;
++                }
++            }
++        }
++        used && before.is_some()
++    }
++
++    /// Whether the pad was there at the last call.
++    #[must_use]
++    pub fn present(&self) -> bool {
++        self.buttons.is_some()
++    }
++}
++
++/// How far the mouse travels to count as used, pixels, and the rest after
++/// which its travel counts from zero again.
++const MOUSE_TRAVEL: f32 = 24.0;
++const MOUSE_REST: Duration = Duration::from_millis(200);
++
++/// Tells when the player uses the keyboard or the mouse: a key or button
++/// newly pressed, or the mouse moved by more than a nudge.
++#[derive(Clone, Debug, Default)]
++pub struct KeyWatch {
++    held: Vec<u8>,
++    step: [f32; 2],
++    travel: f32,
++    moved_at: Duration,
++}
++
++impl KeyWatch {
++    /// Whether the keys and mouse buttons `held` (those bound to something),
++    /// or the mouse's movement `step` since the last call, count as use at
++    /// `now`. The very same movement again and again does not: a cursor that
++    /// could not be sent back to its place reads so with no hand on the mouse.
++    pub fn used(&mut self, now: Duration, held: Vec<u8>, step: [f32; 2]) -> bool {
++        let pressed = held.iter().any(|key| !self.held.contains(key));
++        self.held = held;
++        let repeated = std::mem::replace(&mut self.step, step) == step;
++        let length = step[0].abs() + step[1].abs();
++        if length > 0.0 && !repeated {
++            if now.saturating_sub(self.moved_at) > MOUSE_REST {
++                self.travel = 0.0;
++            }
++            self.moved_at = now;
++            self.travel += length;
++        }
++        let moved = self.travel >= MOUSE_TRAVEL;
++        if moved {
++            self.travel = 0.0;
++        }
++        pressed || moved
++    }
++}
++
++/// The device the player uses.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum PromptDevice {
++    /// The keyboard or the mouse.
++    Keyboard,
++    /// The pad in an XInput slot.
++    Pad(usize),
++}
++
++/// The least time between two changes of device.
++pub const SWITCH_REST: Duration = Duration::from_millis(250);
++
++/// The last device used, changing at most once per [`SWITCH_REST`].
++#[derive(Clone, Debug, Default)]
++pub struct DeviceSwitch {
++    current: Option<PromptDevice>,
++    wanted: Option<PromptDevice>,
++    switched_at: Option<Duration>,
++}
++
++impl DeviceSwitch {
++    /// Takes in the devices used since the last call; the new device when it
++    /// changes now. One used too soon after a change waits for the rest to
++    /// pass, and the last one used then counts. With several at once the
++    /// current device stays.
++    pub fn observe(&mut self, now: Duration, used: &[PromptDevice]) -> Option<PromptDevice> {
++        match self.current {
++            Some(current) if used.contains(&current) => self.wanted = Some(current),
++            _ => self.wanted = used.first().copied().or(self.wanted),
++        }
++        let rested = self
++            .switched_at
++            .is_none_or(|at| now.saturating_sub(at) >= SWITCH_REST);
++        if self.wanted == self.current || !rested {
++            return None;
++        }
++        self.current = self.wanted;
++        self.switched_at = Some(now);
++        self.current
++    }
++
++    /// Forgets `device`, gone: the next one used counts as a change, be it
++    /// another one in the same place.
++    pub fn gone(&mut self, device: PromptDevice) {
++        for kept in [&mut self.current, &mut self.wanted] {
++            if *kept == Some(device) {
++                *kept = None;
++            }
++        }
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+-    use super::{PadControl, fallback_key, letter_in_layout};
++    use std::time::Duration;
++
++    use super::{
++        DeviceSwitch, KeyWatch, PadControl, PadPose, PadWatch, PromptDevice, fallback_key,
++        letter_in_layout,
++    };
++
++    fn ms(at: u64) -> Duration {
++        Duration::from_millis(at)
++    }
+ 
+     /// An AZERTY layout's letters at the US letters' places (A and Q, W and Z swapped;
+     /// the US M place holds a comma).
+@@ -179,4 +366,121 @@ mod tests {
+ 
+         assert_eq!(keys.len(), 24);
+     }
++
++    fn left_stick(x: f32) -> PadPose {
++        PadPose {
++            sticks: [[x, 0.0], [0.0; 2]],
++            ..PadPose::default()
++        }
++    }
++
++    /// Whether each pose in turn counts as use, after the pad's first pose.
++    fn uses(poses: &[PadPose]) -> Vec<bool> {
++        let mut watch = PadWatch::default();
++        assert!(!watch.used(Some(&PadPose::default())));
++        poses.iter().map(|pose| watch.used(Some(pose))).collect()
++    }
++
++    #[test]
++    fn a_button_or_a_trigger_counts_when_pressed_not_while_held() {
++        let pressed = |buttons| PadPose {
++            buttons,
++            ..PadPose::default()
++        };
++        assert_eq!(
++            uses(&[pressed(1), pressed(1), pressed(3), pressed(1), pressed(0)]),
++            [true, false, true, false, false]
++        );
++        let pulled = |value| PadPose {
++            triggers: [0.0, value],
++            ..PadPose::default()
++        };
++        assert_eq!(
++            uses(&[pulled(0.2), pulled(0.5), pulled(0.2), pulled(0.5), pulled(0.0), pulled(1.0)]),
++            [false, true, false, false, false, true]
++        );
++    }
++
++    #[test]
++    fn a_drifting_stick_does_not_count_and_a_moved_one_does() {
++        assert_eq!(uses(&[left_stick(0.3), left_stick(-0.3)]), [false, false]);
++        // Past the limit, then wobbling around it.
++        assert_eq!(
++            uses(&[left_stick(0.36), left_stick(0.3), left_stick(0.38)]),
++            [true, false, false]
++        );
++        assert_eq!(
++            uses(&[left_stick(1.0), left_stick(1.0), left_stick(0.7), left_stick(0.0)]),
++            [true, false, true, false]
++        );
++    }
++
++    #[test]
++    fn a_pad_that_comes_in_with_a_stick_off_centre_is_not_used_until_it_moves() {
++        let mut watch = PadWatch::default();
++        assert!(!watch.used(None) && !watch.present());
++        assert!(!watch.used(Some(&left_stick(0.6))) && watch.present());
++        assert!(!watch.used(Some(&left_stick(0.6))));
++        assert!(watch.used(Some(&left_stick(0.9))));
++        assert!(!watch.used(None) && !watch.present());
++    }
++
++    #[test]
++    fn a_key_counts_when_pressed_and_the_mouse_past_a_nudge() {
++        let mut watch = KeyWatch::default();
++        assert!(watch.used(ms(0), vec![b'E'], [0.0; 2]));
++        assert!(!watch.used(ms(8), vec![b'E'], [0.0; 2]));
++        assert!(watch.used(ms(16), vec![b'E', 1], [0.0; 2]));
++        assert!(!watch.used(ms(24), vec![], [0.0; 2]));
++        // Nudges with rest between them never add up.
++        for at in [1000, 1300, 1600, 1900] {
++            assert!(!watch.used(ms(at), vec![], [10.0, 0.0]));
++            assert!(!watch.used(ms(at + 8), vec![], [0.0; 2]));
++        }
++        // A movement does.
++        assert!(!watch.used(ms(3000), vec![], [-10.0, 4.0]));
++        assert!(watch.used(ms(3008), vec![], [-11.0, 4.0]));
++        assert!(!watch.used(ms(3016), vec![], [1.0, 0.0]));
++    }
++
++    #[test]
++    fn a_cursor_stuck_away_from_its_place_is_not_a_mouse_in_use() {
++        let mut watch = KeyWatch::default();
++        assert!(watch.used(ms(0), vec![], [300.0, -20.0]));
++        for at in 1..100 {
++            assert!(!watch.used(ms(8 * at), vec![], [300.0, -20.0]));
++        }
++        assert!(watch.used(ms(900), vec![], [320.0, -20.0]));
++    }
++
++    #[test]
++    fn the_device_changes_at_most_once_per_rest_and_the_last_one_used_counts() {
++        use PromptDevice::{Keyboard, Pad};
++        let mut switch = DeviceSwitch::default();
++        assert_eq!(switch.observe(ms(0), &[]), None);
++        assert_eq!(switch.observe(ms(10), &[Pad(0)]), Some(Pad(0)));
++        assert_eq!(switch.observe(ms(18), &[Pad(0)]), None);
++        // Too soon: kept, and applied once the rest has passed.
++        assert_eq!(switch.observe(ms(100), &[Keyboard]), None);
++        assert_eq!(switch.observe(ms(259), &[]), None);
++        assert_eq!(switch.observe(ms(260), &[]), Some(Keyboard));
++        assert_eq!(switch.observe(ms(268), &[]), None);
++        // Too soon, and then the current device is used again: no change.
++        assert_eq!(switch.observe(ms(300), &[Pad(0)]), None);
++        assert_eq!(switch.observe(ms(400), &[Keyboard]), None);
++        assert_eq!(switch.observe(ms(2000), &[]), None);
++        // Both at once: the current one stays.
++        assert_eq!(switch.observe(ms(2100), &[Pad(0), Keyboard]), None);
++        assert_eq!(switch.observe(ms(2108), &[Pad(0)]), Some(Pad(0)));
++    }
++
++    #[test]
++    fn another_pad_in_the_place_of_one_gone_is_a_change() {
++        use PromptDevice::Pad;
++        let mut switch = DeviceSwitch::default();
++        assert_eq!(switch.observe(ms(0), &[Pad(0)]), Some(Pad(0)));
++        switch.gone(Pad(0));
++        assert_eq!(switch.observe(ms(1000), &[]), None);
++        assert_eq!(switch.observe(ms(1008), &[Pad(0)]), Some(Pad(0)));
++    }
+ }
+diff --git a/crates/larp-formats/src/abc.rs b/crates/larp-formats/src/abc.rs
+new file mode 100644
+index 0000000..38da9b6
+--- /dev/null
++++ b/crates/larp-formats/src/abc.rs
+@@ -0,0 +1,960 @@
++//! Ported from VIctory-Neo (KyleS98/VIctory-Neo, crates/victory-formats/src/abc.rs, GPL-3.0-or-later).
++
++//! ActionScript 3 bytecode blocks (`.abc`, the body of a `DoABC` tag): reads
++//! a block's structure and replaces the constructors of some of its classes.
++//!
++//! The layout is the one of the "ActionScript Virtual Machine 2 Overview"
++//! (Adobe, 2007), chapter 4. Constants are only ever added at the end of
++//! their tables, so no index already in the block changes meaning, and
++//! everything that is not a replaced constructor is copied as it is.
++//!
++//! [`keep_one_child`] writes the one constructor this fork puts in: of a
++//! sprite's three children it keeps the one that a text property names.
++
++use std::collections::HashSet;
++use std::ops::Range;
++
++/// The only version read: 46.16.
++const MINOR: u16 = 16;
++const MAJOR: u16 = 46;
++
++/// Kinds of entries of the constant tables.
++const PACKAGE_NAMESPACE: u8 = 0x16;
++const QNAME: u8 = 0x07;
++
++/// Method flags: optional parameters, and parameter names.
++const HAS_OPTIONAL: u8 = 0x08;
++const HAS_PARAM_NAMES: u8 = 0x80;
++/// An instance flag: a protected namespace follows.
++const PROTECTED_NS: u8 = 0x08;
++/// A trait attribute: metadata follows.
++const METADATA: u8 = 0x4;
++
++/// A constructor that only calls its parent's: `getlocal0`, `pushscope`,
++/// `getlocal0`, `constructsuper 0`, `returnvoid`.
++const PLAIN_CONSTRUCTOR: [u8; 6] = [0xD0, 0x30, 0xD0, 0x49, 0x00, 0x47];
++
++/// The most bytes a written block may have: far more than any icon movie
++/// needs, so that a mistake cannot hand the title an endless one.
++const LARGEST_BLOCK: usize = 128 << 10;
++
++/// Why a block was not changed.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum AbcError {
++    /// The bytes are not a whole block of the version read.
++    Unreadable,
++    /// A class asked for is missing or there twice.
++    NoSuchClass,
++    /// A class's constructor is not the plain one, or is shared.
++    UnexpectedConstructor,
++    /// The written block is too large, or does not read back as the original
++    /// with nothing but the constructors changed.
++    NotAsWritten,
++}
++
++struct Reader<'a> {
++    bytes: &'a [u8],
++    at: usize,
++}
++
++impl<'a> Reader<'a> {
++    fn skip(&mut self, len: usize) -> Option<&'a [u8]> {
++        let end = self.at.checked_add(len)?;
++        let taken = self.bytes.get(self.at..end)?;
++        self.at = end;
++        Some(taken)
++    }
++
++    fn u8(&mut self) -> Option<u8> {
++        self.skip(1)?.first().copied()
++    }
++
++    fn u16(&mut self) -> Option<u16> {
++        Some(u16::from_le_bytes(*self.skip(2)?.first_chunk()?))
++    }
++
++    /// A variable-length integer: seven bits a byte, five bytes at most.
++    fn u30(&mut self) -> Option<u32> {
++        let mut value = 0u32;
++        for shift in [0, 7, 14, 21, 28] {
++            let byte = self.u8()?;
++            value |= u32::from(byte & 0x7F) << shift;
++            if byte & 0x80 == 0 {
++                return Some(value);
++            }
++        }
++        None
++    }
++
++    fn u30s(&mut self, count: u32) -> Option<()> {
++        (0..count).try_for_each(|_| self.u30().map(drop))
++    }
++
++    /// A table of constants: its count, then that many entries less one
++    /// (entry 0 is not stored).
++    fn table<T>(
++        &mut self,
++        zero: T,
++        mut entry: impl FnMut(&mut Self) -> Option<T>,
++    ) -> Option<(Vec<T>, Table)> {
++        let start = self.at;
++        let count = self.u30()?;
++        let entries = self.at;
++        let mut found = vec![zero];
++        for _ in 1..count {
++            found.push(entry(self)?);
++        }
++        let table = Table {
++            count: start..entries,
++            end: self.at,
++        };
++        Some((found, table))
++    }
++
++    fn traits(&mut self) -> Option<u32> {
++        let count = self.u30()?;
++        for _ in 0..count {
++            self.u30()?;
++            let kind = self.u8()?;
++            match kind & 0xF {
++                // A slot or a constant: an id, a type, a value, its kind.
++                0 | 6 => {
++                    self.u30s(2)?;
++                    if self.u30()? != 0 {
++                        self.u8()?;
++                    }
++                }
++                // A method, a getter, a setter, a class or a function.
++                1..=5 => self.u30s(2)?,
++                _ => return None,
++            }
++            if kind >> 4 & METADATA != 0 {
++                let metadata = self.u30()?;
++                self.u30s(metadata)?;
++            }
++        }
++        Some(count)
++    }
++}
++
++/// Where a table of constants is: its count, and the end of its entries.
++#[derive(Clone, Debug)]
++struct Table {
++    count: Range<usize>,
++    end: usize,
++}
++
++/// A name: a qualified one by its namespace and string, or another kind.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum Name {
++    Qualified { namespace: u32, string: u32 },
++    Other,
++}
++
++struct Class {
++    name: u32,
++    constructor: u32,
++}
++
++/// A method's body: where all of it is, and its parts.
++struct Body {
++    method: u32,
++    whole: Range<usize>,
++    /// Largest operand stack, locals, initial and largest scope depth.
++    limits: [u32; 4],
++    code: Range<usize>,
++    exceptions: u32,
++    traits: u32,
++}
++
++/// A block and its parts.
++pub struct Abc<'a> {
++    bytes: &'a [u8],
++    strings: Vec<&'a [u8]>,
++    string_table: Table,
++    namespaces: Vec<(u8, u32)>,
++    namespace_table: Table,
++    names: Vec<Name>,
++    name_table: Table,
++    methods: u32,
++    classes: Vec<Class>,
++    bodies: Vec<Body>,
++}
++
++fn name(reader: &mut Reader) -> Option<Name> {
++    match reader.u8()? {
++        QNAME => Some(Name::Qualified {
++            namespace: reader.u30()?,
++            string: reader.u30()?,
++        }),
++        // A qualified attribute; names with a set of namespaces.
++        0x0D | 0x09 | 0x0E => reader.u30s(2).map(|()| Name::Other),
++        // Names with their namespace, or their string, on the stack.
++        0x0F | 0x10 | 0x1B | 0x1C => reader.u30s(1).map(|()| Name::Other),
++        0x11 | 0x12 => Some(Name::Other),
++        // A generic type: its name, then its parameters.
++        0x1D => {
++            reader.u30()?;
++            let parameters = reader.u30()?;
++            reader.u30s(parameters).map(|()| Name::Other)
++        }
++        _ => None,
++    }
++}
++
++fn method(reader: &mut Reader) -> Option<()> {
++    let parameters = reader.u30()?;
++    // The return type, the parameter types, the name.
++    reader.u30s(1)?;
++    reader.u30s(parameters)?;
++    reader.u30s(1)?;
++    let flags = reader.u8()?;
++    if flags & HAS_OPTIONAL != 0 {
++        for _ in 0..reader.u30()? {
++            reader.u30()?;
++            reader.u8()?;
++        }
++    }
++    if flags & HAS_PARAM_NAMES != 0 {
++        reader.u30s(parameters)?;
++    }
++    Some(())
++}
++
++fn instance(reader: &mut Reader) -> Option<Class> {
++    let name = reader.u30()?;
++    reader.u30()?;
++    if reader.u8()? & PROTECTED_NS != 0 {
++        reader.u30()?;
++    }
++    let interfaces = reader.u30()?;
++    reader.u30s(interfaces)?;
++    let constructor = reader.u30()?;
++    reader.traits()?;
++    Some(Class { name, constructor })
++}
++
++fn body(reader: &mut Reader) -> Option<Body> {
++    let start = reader.at;
++    let method = reader.u30()?;
++    let limits = [reader.u30()?, reader.u30()?, reader.u30()?, reader.u30()?];
++    let len = usize::try_from(reader.u30()?).ok()?;
++    let code = reader.at..reader.at.checked_add(len)?;
++    reader.skip(len)?;
++    let exceptions = reader.u30()?;
++    for _ in 0..exceptions {
++        reader.u30s(5)?;
++    }
++    let traits = reader.traits()?;
++    Some(Body {
++        method,
++        whole: start..reader.at,
++        limits,
++        code,
++        exceptions,
++        traits,
++    })
++}
++
++impl<'a> Abc<'a> {
++    /// Reads all of `bytes`. `None` when they are not one whole block of the
++    /// version read.
++    #[must_use]
++    pub fn parse(bytes: &'a [u8]) -> Option<Self> {
++        let mut reader = Reader { bytes, at: 0 };
++        if (reader.u16()?, reader.u16()?) != (MINOR, MAJOR) {
++            return None;
++        }
++        // Signed and unsigned integers, then doubles.
++        reader.table((), |r| r.u30().map(drop))?;
++        reader.table((), |r| r.u30().map(drop))?;
++        reader.table((), |r| r.skip(8).map(drop))?;
++        let (strings, string_table) = reader.table(&b""[..], |r| {
++            let len = usize::try_from(r.u30()?).ok()?;
++            r.skip(len)
++        })?;
++        let (namespaces, namespace_table) = reader.table((0, 0), |r| Some((r.u8()?, r.u30()?)))?;
++        reader.table((), |r| {
++            let count = r.u30()?;
++            r.u30s(count)
++        })?;
++        let (names, name_table) = reader.table(Name::Other, name)?;
++        let methods = reader.u30()?;
++        (0..methods).try_for_each(|_| method(&mut reader))?;
++        // Metadata: a name, then pairs of strings.
++        for _ in 0..reader.u30()? {
++            reader.u30()?;
++            let pairs = reader.u30()?;
++            reader.u30s(pairs.checked_mul(2)?)?;
++        }
++        let count = reader.u30()?;
++        let mut classes = Vec::new();
++        for _ in 0..count {
++            classes.push(instance(&mut reader)?);
++        }
++        // Classes, then scripts: an initialiser and traits each.
++        for _ in 0..count {
++            reader.u30()?;
++            reader.traits()?;
++        }
++        for _ in 0..reader.u30()? {
++            reader.u30()?;
++            reader.traits()?;
++        }
++        let mut bodies = Vec::new();
++        for _ in 0..reader.u30()? {
++            bodies.push(body(&mut reader)?);
++        }
++        (reader.at == bytes.len()).then_some(Self {
++            bytes,
++            strings,
++            string_table,
++            namespaces,
++            namespace_table,
++            names,
++            name_table,
++            methods,
++            classes,
++            bodies,
++        })
++    }
++
++    fn string(&self, index: u32) -> Option<&'a [u8]> {
++        self.strings.get(usize::try_from(index).ok()?).copied()
++    }
++
++    /// A class's name as a movie's class table spells it: the package, a
++    /// dot, the name; or the name alone outside any package.
++    fn class_name(&self, class: &Class) -> Option<Vec<u8>> {
++        let Name::Qualified { namespace, string } =
++            *self.names.get(usize::try_from(class.name).ok()?)?
++        else {
++            return None;
++        };
++        let &(_, package) = self.namespaces.get(usize::try_from(namespace).ok()?)?;
++        let (package, name) = (self.string(package)?, self.string(string)?);
++        Some(if package.is_empty() {
++            name.to_vec()
++        } else {
++            [package, b".", name].concat()
++        })
++    }
++
++    /// The names of the block's classes, in its order; `None` for one that
++    /// is not a qualified name.
++    #[must_use]
++    pub fn class_names(&self) -> Vec<Option<Vec<u8>>> {
++        self.classes.iter().map(|c| self.class_name(c)).collect()
++    }
++
++    /// How many method bodies the block has.
++    #[must_use]
++    pub fn body_count(&self) -> usize {
++        self.bodies.len()
++    }
++
++    /// The bodies of the constructors of `classes`, by their place.
++    fn constructors(&self, classes: &[&[u8]]) -> Result<HashSet<usize>, AbcError> {
++        let names = self.class_names();
++        let mut found = HashSet::new();
++        for &wanted in classes {
++            let mut matching = self
++                .classes
++                .iter()
++                .zip(&names)
++                .filter(|(_, name)| name.as_deref() == Some(wanted));
++            let (Some((class, _)), None) = (matching.next(), matching.next()) else {
++                return Err(AbcError::NoSuchClass);
++            };
++            let shared = self
++                .classes
++                .iter()
++                .filter(|other| other.constructor == class.constructor)
++                .count()
++                != 1;
++            let mut bodies = self
++                .bodies
++                .iter()
++                .enumerate()
++                .filter(|(_, body)| body.method == class.constructor);
++            let (Some((at, body)), None) = (bodies.next(), bodies.next()) else {
++                return Err(AbcError::UnexpectedConstructor);
++            };
++            let plain = self.bytes.get(body.code.clone()) == Some(&PLAIN_CONSTRUCTOR)
++                && (body.exceptions, body.traits) == (0, 0);
++            if shared || !plain || !found.insert(at) {
++                return Err(AbcError::UnexpectedConstructor);
++            }
++        }
++        Ok(found)
++    }
++
++    /// The bytes of each body, by its place.
++    fn body_bytes(&self, at: usize) -> Option<&'a [u8]> {
++        self.bytes.get(self.bodies.get(at)?.whole.clone())
++    }
++
++    /// The bytes between the constants and the bodies: the methods, the
++    /// classes and the scripts.
++    fn declarations(&self) -> Option<&'a [u8]> {
++        let end = self
++            .bodies
++            .first()
++            .map_or(self.bytes.len(), |b| b.whole.start);
++        self.bytes.get(self.name_table.end..end)
++    }
++
++    /// A copy of the block in which the constructor of each class of
++    /// `classes` is the code `write` makes, in place of the plain one. The
++    /// copy is read back and compared with the block before it is returned.
++    pub fn with_constructors(
++        &self,
++        classes: &[&[u8]],
++        write: impl FnOnce(&mut Constants) -> Code,
++    ) -> Result<Vec<u8>, AbcError> {
++        let replaced = self.constructors(classes)?;
++        let mut constants = Constants::of(self);
++        let code = write(&mut constants);
++        let written = self
++            .written(&constants, &replaced, &code)
++            .ok_or(AbcError::Unreadable)?;
++        if written.len() > LARGEST_BLOCK || !self.matches(&written, &replaced, &code) {
++            return Err(AbcError::NotAsWritten);
++        }
++        Ok(written)
++    }
++
++    fn written(
++        &self,
++        constants: &Constants,
++        replaced: &HashSet<usize>,
++        code: &Code,
++    ) -> Option<Vec<u8>> {
++        let mut out = Vec::new();
++        let mut at = 0;
++        let tables = [
++            (
++                &self.string_table,
++                constants.strings.len(),
++                &constants.new_strings,
++            ),
++            (
++                &self.namespace_table,
++                constants.namespaces.len(),
++                &constants.new_namespaces,
++            ),
++            (
++                &self.name_table,
++                constants.names.len(),
++                &constants.new_names,
++            ),
++        ];
++        for (table, count, added) in tables {
++            out.extend(self.bytes.get(at..table.count.start)?);
++            if added.is_empty() {
++                out.extend(self.bytes.get(table.count.start..table.end)?);
++            } else {
++                out.extend(u30(u32::try_from(count).ok()?));
++                out.extend(self.bytes.get(table.count.end..table.end)?);
++                out.extend(added);
++            }
++            at = table.end;
++        }
++        for (place, body) in self.bodies.iter().enumerate() {
++            out.extend(self.bytes.get(at..body.whole.start)?);
++            at = body.whole.end;
++            if !replaced.contains(&place) {
++                out.extend(self.bytes.get(body.whole.clone())?);
++                continue;
++            }
++            let [stack, locals, scope, deepest] = body.limits;
++            let len = u32::try_from(code.bytes.len()).ok()?;
++            for value in [
++                body.method,
++                stack.max(code.stack),
++                locals,
++                scope,
++                deepest,
++                len,
++            ] {
++                out.extend(u30(value));
++            }
++            out.extend(&code.bytes);
++            // No exceptions, no traits.
++            out.extend([0, 0]);
++        }
++        out.extend(self.bytes.get(at..)?);
++        Some(out)
++    }
++
++    /// Whether `written` reads as this block with nothing changed but
++    /// constants added and the bodies at `replaced`, which have `code`.
++    fn matches(&self, written: &[u8], replaced: &HashSet<usize>, code: &Code) -> bool {
++        let Some(copy) = Abc::parse(written) else {
++            return false;
++        };
++        let bodies = self.bodies.len() == copy.bodies.len()
++            && self
++                .bodies
++                .iter()
++                .zip(&copy.bodies)
++                .enumerate()
++                .all(|(place, (old, new))| {
++                    if replaced.contains(&place) {
++                        old.method == new.method
++                            && old.limits[1..] == new.limits[1..]
++                            && new.limits[0] >= code.stack
++                            && written.get(new.code.clone()) == Some(&code.bytes[..])
++                            && (new.exceptions, new.traits) == (0, 0)
++                    } else {
++                        self.body_bytes(place) == copy.body_bytes(place)
++                    }
++                });
++        bodies
++            && self.methods == copy.methods
++            && self.class_names() == copy.class_names()
++            && self.declarations() == copy.declarations()
++            && copy.strings.starts_with(&self.strings)
++            && copy.namespaces.starts_with(&self.namespaces)
++            && copy.names.starts_with(&self.names)
++    }
++}
++
++/// The bytes of a variable-length integer.
++fn u30(mut value: u32) -> Vec<u8> {
++    let mut bytes = Vec::new();
++    loop {
++        let low = (value & 0x7F) as u8;
++        value >>= 7;
++        if value == 0 {
++            bytes.push(low);
++            return bytes;
++        }
++        bytes.push(low | 0x80);
++    }
++}
++
++/// The constants of a block being written: the block's, then the ones added.
++pub struct Constants {
++    strings: Vec<Vec<u8>>,
++    namespaces: Vec<(u8, u32)>,
++    names: Vec<Name>,
++    new_strings: Vec<u8>,
++    new_namespaces: Vec<u8>,
++    new_names: Vec<u8>,
++}
++
++/// The index a table of `len` entries gives its next one.
++fn next_index(len: usize) -> u32 {
++    u32::try_from(len).unwrap_or(u32::MAX)
++}
++
++impl Constants {
++    fn of(abc: &Abc) -> Self {
++        Self {
++            strings: abc.strings.iter().map(|text| text.to_vec()).collect(),
++            namespaces: abc.namespaces.clone(),
++            names: abc.names.clone(),
++            new_strings: Vec::new(),
++            new_namespaces: Vec::new(),
++            new_names: Vec::new(),
++        }
++    }
++
++    /// The index of a string. Entry 0 of a table is not a stored one.
++    pub fn string(&mut self, text: &str) -> u32 {
++        let known = self
++            .strings
++            .iter()
++            .skip(1)
++            .position(|s| s == text.as_bytes());
++        if let Some(at) = known {
++            return next_index(at + 1);
++        }
++        self.new_strings.extend(u30(next_index(text.len())));
++        self.new_strings.extend(text.bytes());
++        self.strings.push(text.as_bytes().to_vec());
++        next_index(self.strings.len() - 1)
++    }
++
++    fn package(&mut self, package: &str) -> u32 {
++        let known = self.namespaces.iter().skip(1).position(|&(kind, string)| {
++            let name = usize::try_from(string)
++                .ok()
++                .and_then(|at| self.strings.get(at));
++            kind == PACKAGE_NAMESPACE && name.is_some_and(|name| name == package.as_bytes())
++        });
++        if let Some(at) = known {
++            return next_index(at + 1);
++        }
++        let string = self.string(package);
++        self.new_namespaces.push(PACKAGE_NAMESPACE);
++        self.new_namespaces.extend(u30(string));
++        self.namespaces.push((PACKAGE_NAMESPACE, string));
++        next_index(self.namespaces.len() - 1)
++    }
++
++    /// The index of the public name `name` of `package`.
++    pub fn name(&mut self, package: &str, name: &str) -> u32 {
++        let qualified = Name::Qualified {
++            namespace: self.package(package),
++            string: self.string(name),
++        };
++        if let Some(at) = self.names.iter().position(|known| *known == qualified) {
++            return next_index(at);
++        }
++        if let Name::Qualified { namespace, string } = qualified {
++            self.new_names.push(QNAME);
++            self.new_names.extend(u30(namespace));
++            self.new_names.extend(u30(string));
++        }
++        self.names.push(qualified);
++        next_index(self.names.len() - 1)
++    }
++}
++
++/// A method's code and the operand stack it needs.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct Code {
++    bytes: Vec<u8>,
++    stack: u32,
++}
++
++const GET_LOCAL_0: u8 = 0xD0;
++const JUMP: u8 = 0x10;
++const IF_NE: u8 = 0x14;
++const PUSH_BYTE: u8 = 0x24;
++const POP: u8 = 0x29;
++const DUP: u8 = 0x2A;
++const PUSH_STRING: u8 = 0x2C;
++const RETURN_VOID: u8 = 0x47;
++const CALL_PROP_VOID: u8 = 0x4F;
++const GET_LEX: u8 = 0x60;
++const GET_PROPERTY: u8 = 0x66;
++const COERCE_S: u8 = 0x85;
++
++/// A branch over the next `distance` bytes.
++fn branch(opcode: u8, distance: usize) -> Vec<u8> {
++    let [a, b, c, _] = next_index(distance).to_le_bytes();
++    vec![opcode, a, b, c]
++}
++
++/// A constructor that calls its parent's and, where the object then has
++/// exactly three children, removes two of them: `property` of the class
++/// `class` (its package, its name) is the text `marks[0]` for the second
++/// child to stay, `marks[1]` for the third one, and anything else for the
++/// first one. With another number of children it removes none.
++///
++/// The text is read once and stays on the stack: no register is added.
++pub fn keep_one_child(
++    constants: &mut Constants,
++    class: (&str, &str),
++    property: &str,
++    marks: [&str; 2],
++) -> Code {
++    let count = constants.name("", "numChildren");
++    let remove = constants.name("", "removeChildAt");
++    let class = constants.name(class.0, class.1);
++    let property = constants.name("", property);
++    let [second, third] = marks.map(|mark| constants.string(mark));
++    let op = |opcode: u8, operand: u32| [vec![opcode], u30(operand)].concat();
++    let drop_child = |at: u8| {
++        [
++            vec![GET_LOCAL_0, PUSH_BYTE, at],
++            op(CALL_PROP_VOID, remove),
++            vec![1],
++        ]
++        .concat()
++    };
++    let keep_first = [drop_child(2), drop_child(1)].concat();
++    let keep_third = [drop_child(1), drop_child(0)].concat();
++    let keep_second = [vec![POP], drop_child(2), drop_child(0)].concat();
++    let jump_len = branch(JUMP, 0).len();
++    // The text is on the stack here, and the comparison takes it.
++    let rest = [
++        op(PUSH_STRING, third),
++        branch(IF_NE, keep_third.len() + jump_len),
++        keep_third,
++        branch(JUMP, keep_first.len()),
++        keep_first,
++    ]
++    .concat();
++    let choice = [
++        op(GET_LEX, class),
++        op(GET_PROPERTY, property),
++        vec![COERCE_S, DUP],
++        op(PUSH_STRING, second),
++        branch(IF_NE, keep_second.len() + jump_len),
++        keep_second,
++        branch(JUMP, rest.len()),
++        rest,
++    ]
++    .concat();
++    let [parent @ .., _] = PLAIN_CONSTRUCTOR;
++    let bytes = [
++        parent.to_vec(),
++        vec![GET_LOCAL_0],
++        op(GET_PROPERTY, count),
++        vec![PUSH_BYTE, 3],
++        branch(IF_NE, choice.len()),
++        choice,
++        vec![RETURN_VOID],
++    ]
++    .concat();
++    Code { bytes, stack: 3 }
++}
++
++#[cfg(test)]
++pub(crate) mod fixture;
++
++#[cfg(test)]
++mod tests {
++    use super::fixture::{Constructor, block, plain};
++    use super::{Abc, AbcError, Code, Constants, PLAIN_CONSTRUCTOR, keep_one_child, u30};
++
++    const MARKS: [&str; 2] = ["second", "third"];
++
++    fn switch(constants: &mut Constants) -> Code {
++        keep_one_child(constants, ("a.package", "Holder"), "text", MARKS)
++    }
++
++    fn names<'a>(names: &[&'a str]) -> Vec<&'a [u8]> {
++        names.iter().map(|name| name.as_bytes()).collect()
++    }
++
++    /// Runs a block's constructor of `class` on an object of `children`
++    /// children while the text is `text`; the children left.
++    fn run(bytes: &[u8], class: &str, children: u8, text: &str) -> Vec<u8> {
++        #[derive(Clone, PartialEq, Debug)]
++        enum Value {
++            This,
++            Holder,
++            Int(u8),
++            Text(String),
++        }
++        let abc = Abc::parse(bytes).unwrap();
++        let at = abc
++            .class_names()
++            .iter()
++            .position(|n| n.as_deref() == Some(class.as_bytes()));
++        let method = abc.classes[at.unwrap()].constructor;
++        let body = abc
++            .bodies
++            .iter()
++            .find(|body| body.method == method)
++            .unwrap();
++        let code = &bytes[body.code.clone()];
++        let called = |index: u32| match abc.names[index as usize] {
++            super::Name::Qualified { string, .. } => {
++                String::from_utf8(abc.string(string).unwrap().to_vec()).unwrap()
++            }
++            super::Name::Other => panic!(),
++        };
++        let mut left: Vec<u8> = (0..children).collect();
++        let mut stack: Vec<Value> = Vec::new();
++        let mut at = 0;
++        loop {
++            assert!(stack.len() <= body.limits[0] as usize, "the stack's limit");
++            let mut reader = super::Reader { bytes: code, at };
++            match reader.u8().unwrap() {
++                0xD0 => stack.push(Value::This),
++                0x30 => assert_eq!(stack.pop(), Some(Value::This)),
++                0x49 => {
++                    assert_eq!(reader.u30(), Some(0));
++                    assert_eq!(stack.pop(), Some(Value::This));
++                }
++                0x24 => stack.push(Value::Int(reader.u8().unwrap())),
++                0x29 => drop(stack.pop().unwrap()),
++                0x2A => stack.push(stack.last().unwrap().clone()),
++                0x2C => {
++                    let string = abc.string(reader.u30().unwrap()).unwrap();
++                    stack.push(Value::Text(String::from_utf8(string.to_vec()).unwrap()));
++                }
++                0x60 => {
++                    assert_eq!(called(reader.u30().unwrap()), "Holder");
++                    stack.push(Value::Holder);
++                }
++                0x66 => {
++                    let property = called(reader.u30().unwrap());
++                    let read = match (stack.pop().unwrap(), property.as_str()) {
++                        (Value::This, "numChildren") => {
++                            Value::Int(u8::try_from(left.len()).unwrap())
++                        }
++                        (Value::Holder, "text") => Value::Text(text.to_owned()),
++                        other => panic!("{other:?}"),
++                    };
++                    stack.push(read);
++                }
++                0x85 => assert!(matches!(stack.last(), Some(Value::Text(_)))),
++                0x4F => {
++                    assert_eq!(called(reader.u30().unwrap()), "removeChildAt");
++                    assert_eq!(reader.u30(), Some(1));
++                    let Some(Value::Int(child)) = stack.pop() else {
++                        panic!()
++                    };
++                    assert_eq!(stack.pop(), Some(Value::This));
++                    left.remove(usize::from(child));
++                }
++                branch @ (0x10 | 0x14) => {
++                    let offset = reader.skip(3).unwrap();
++                    let distance = usize::from(offset[0]) | usize::from(offset[1]) << 8;
++                    if branch == 0x10 || stack.pop() != stack.pop() {
++                        reader.at += distance;
++                    }
++                }
++                0x47 => {
++                    assert_eq!(stack, [], "nothing left on the stack");
++                    assert_eq!(reader.at, code.len());
++                    return left;
++                }
++                other => panic!("{other:#x}"),
++            }
++            at = reader.at;
++        }
++    }
++
++    #[test]
++    fn the_constructors_written_keep_the_child_the_text_names() {
++        let original = block(&plain(&["one.Icon_1", "one.Icon_2", "Other"]));
++        let abc = Abc::parse(&original).unwrap();
++
++        let written = abc
++            .with_constructors(&names(&["one.Icon_1", "one.Icon_2"]), switch)
++            .unwrap();
++
++        for class in ["one.Icon_1", "one.Icon_2"] {
++            for (text, left) in [("second", 1), ("third", 2), ("first", 0), ("", 0)] {
++                assert_eq!(run(&written, class, 3, text), [left], "{class} {text}");
++            }
++            for children in [0, 1, 2, 4] {
++                let all: Vec<u8> = (0..children).collect();
++                assert_eq!(run(&written, class, children, "third"), all);
++            }
++        }
++        assert_eq!(run(&written, "Other", 3, "third"), [0, 1, 2]);
++    }
++
++    #[test]
++    fn everything_but_the_constructors_is_as_it_was() {
++        let original = block(&plain(&["one.Icon_1", "Other", "one.Icon_2", "two.Icon_1"]));
++        let abc = Abc::parse(&original).unwrap();
++
++        let written = abc
++            .with_constructors(&names(&["one.Icon_2"]), switch)
++            .unwrap();
++
++        let copy = Abc::parse(&written).unwrap();
++        assert_eq!(copy.class_names(), abc.class_names());
++        assert_eq!(copy.body_count(), abc.body_count());
++        let constructor = copy.classes[2].constructor;
++        let changed: Vec<u32> = (0..abc.body_count())
++            .filter(|&at| abc.body_bytes(at) != copy.body_bytes(at))
++            .map(|at| copy.bodies[at].method)
++            .collect();
++        assert_eq!(changed, [constructor]);
++        assert_eq!(copy.declarations(), abc.declarations());
++        assert!(copy.strings.starts_with(&abc.strings));
++        assert!(written.len() > original.len());
++    }
++
++    #[test]
++    fn a_constant_the_block_has_is_not_added_again() {
++        let original = block(&plain(&["one.Icon_1"]));
++        let abc = Abc::parse(&original).unwrap();
++        let once = abc
++            .with_constructors(&names(&["one.Icon_1"]), switch)
++            .unwrap();
++        let mut constants = Constants::of(&Abc::parse(&once).unwrap());
++        let before = constants.strings.len();
++
++        let _ = switch(&mut constants);
++
++        assert_eq!(constants.strings.len(), before);
++        assert!(constants.new_strings.is_empty());
++        assert!(constants.new_namespaces.is_empty() && constants.new_names.is_empty());
++    }
++
++    #[test]
++    fn no_class_is_changed_unless_all_of_them_can_be() {
++        let refused = |constructors: &[Constructor], classes: &[&str]| {
++            let original = block(constructors);
++            let abc = Abc::parse(&original).unwrap();
++            abc.with_constructors(&names(classes), switch).unwrap_err()
++        };
++        let two = plain(&["one.Icon_1", "one.Icon_2"]);
++        assert_eq!(
++            refused(&two, &["one.Icon_1", "one.Icon_3"]),
++            AbcError::NoSuchClass
++        );
++        assert_eq!(
++            refused(&plain(&["Icon", "Icon"]), &["Icon"]),
++            AbcError::NoSuchClass,
++            "two classes of one name"
++        );
++        assert_eq!(
++            refused(&two, &["one.Icon_1", "one.Icon_1"]),
++            AbcError::UnexpectedConstructor,
++            "one class twice"
++        );
++        let mut other = two.clone();
++        other[1].code.insert(5, 0x02);
++        assert_eq!(
++            refused(&other, &["one.Icon_1", "one.Icon_2"]),
++            AbcError::UnexpectedConstructor
++        );
++        let mut caught = two;
++        caught[0].exceptions = 1;
++        assert_eq!(
++            refused(&caught, &["one.Icon_1"]),
++            AbcError::UnexpectedConstructor
++        );
++    }
++
++    #[test]
++    fn a_block_cut_short_too_long_or_of_another_version_is_not_read() {
++        let whole = block(&plain(&["one.Icon_1", "Other"]));
++        assert!(Abc::parse(&whole).is_some());
++        for len in 0..whole.len() {
++            assert!(Abc::parse(&whole[..len]).is_none(), "{len}");
++        }
++        assert!(Abc::parse(&[&whole[..], &[0]].concat()).is_none());
++        let mut other = whole;
++        other[0] = 17;
++        assert!(Abc::parse(&other).is_none());
++    }
++
++    #[test]
++    fn a_block_too_large_once_written_is_refused() {
++        let classes: Vec<String> = (0..3000).map(|n| format!("Icon_{n}")).collect();
++        let classes: Vec<&str> = classes.iter().map(String::as_str).collect();
++        let original = block(&plain(&classes));
++        let abc = Abc::parse(&original).unwrap();
++        assert_eq!(
++            abc.with_constructors(&names(&classes), switch),
++            Err(AbcError::NotAsWritten)
++        );
++    }
++
++    #[test]
++    fn integers_take_seven_bits_a_byte() {
++        for (value, bytes) in [
++            (0, &[0][..]),
++            (127, &[0x7F]),
++            (128, &[0x80, 1]),
++            (u32::MAX, &[0xFF, 0xFF, 0xFF, 0xFF, 0x0F]),
++        ] {
++            assert_eq!(u30(value), bytes);
++            let mut reader = super::Reader { bytes, at: 0 };
++            assert_eq!(reader.u30(), Some(value));
++        }
++        assert_eq!(
++            super::Reader {
++                bytes: &[0x80; 6],
++                at: 0
++            }
++            .u30(),
++            None
++        );
++        assert_eq!(PLAIN_CONSTRUCTOR.len(), 6);
++    }
++}
+diff --git a/crates/larp-formats/src/abc/fixture.rs b/crates/larp-formats/src/abc/fixture.rs
+new file mode 100644
+index 0000000..cb096c9
+--- /dev/null
++++ b/crates/larp-formats/src/abc/fixture.rs
+@@ -0,0 +1,154 @@
++//! Ported from VIctory-Neo (KyleS98/VIctory-Neo, crates/victory-formats/src/abc/fixture.rs, GPL-3.0-or-later).
++
++//! Hand-built ActionScript blocks for tests: `larp-game`'s tests include
++//! this file too.
++
++use std::collections::HashMap;
++
++/// A class's name (`package.Name` or `Name`), its constructor's code and how
++/// many exceptions it says it handles.
++#[derive(Clone)]
++pub(crate) struct Constructor {
++    pub(crate) class: String,
++    pub(crate) code: Vec<u8>,
++    pub(crate) exceptions: u8,
++}
++
++/// Classes whose constructor only calls its parent's.
++pub(crate) fn plain(classes: &[&str]) -> Vec<Constructor> {
++    classes
++        .iter()
++        .map(|&class| Constructor {
++            class: class.to_owned(),
++            code: vec![0xD0, 0x30, 0xD0, 0x49, 0x00, 0x47],
++            exceptions: 0,
++        })
++        .collect()
++}
++
++fn u30(value: usize) -> Vec<u8> {
++    let mut value = value;
++    let mut bytes = Vec::new();
++    while value > 0x7F {
++        bytes.push(u8::try_from(value & 0x7F).unwrap() | 0x80);
++        value >>= 7;
++    }
++    bytes.push(u8::try_from(value).unwrap());
++    bytes
++}
++
++/// A block of those classes. It has one entry of each kind of constant,
++/// method, trait and metadata a reader must step over, and each class has a
++/// static initialiser besides its constructor.
++pub(crate) fn block(classes: &[Constructor]) -> Vec<u8> {
++    let mut out = vec![16, 0, 46, 0];
++    let mut strings: Vec<String> = vec!["numChildren".to_owned(), String::new()];
++    let mut packages: Vec<String> = vec![String::new()];
++    let mut names: Vec<(usize, usize)> = Vec::new();
++    let mut known: HashMap<String, usize> = HashMap::new();
++    for class in classes {
++        let (package, name) = class.class.rsplit_once('.').unwrap_or(("", &class.class));
++        let package_at = packages
++            .iter()
++            .position(|p| p == package)
++            .unwrap_or_else(|| {
++                packages.push(package.to_owned());
++                packages.len() - 1
++            });
++        let string_at = *known.entry(name.to_owned()).or_insert_with(|| {
++            strings.push(name.to_owned());
++            strings.len()
++        });
++        names.push((package_at + 1, string_at));
++    }
++    let mut package_strings = Vec::new();
++    for package in &packages {
++        let at = strings
++            .iter()
++            .position(|s| s == package)
++            .unwrap_or_else(|| {
++                strings.push(package.clone());
++                strings.len() - 1
++            });
++        package_strings.push(at + 1);
++    }
++    // Two integers (one of five bytes), one unsigned one, one double.
++    out.extend([3, 1, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F]);
++    out.extend([2, 7]);
++    out.push(2);
++    out.extend([0; 8]);
++    out.extend(u30(strings.len() + 1));
++    for string in &strings {
++        out.extend(u30(string.len()));
++        out.extend(string.bytes());
++    }
++    // The packages, then a private namespace.
++    out.extend(u30(packages.len() + 2));
++    for &string in &package_strings {
++        out.push(0x16);
++        out.extend(u30(string));
++    }
++    out.extend([0x05, 1]);
++    // One set of two namespaces.
++    out.extend([2, 2, 1, 1]);
++    // The classes' names, then one name of each other kind.
++    out.extend(u30(names.len() + 1 + 9));
++    for &(package, string) in &names {
++        out.push(0x07);
++        out.extend(u30(package));
++        out.extend(u30(string));
++    }
++    out.extend([0x0D, 1, 1]);
++    out.extend([0x09, 1, 1]);
++    out.extend([0x0E, 1, 1]);
++    out.extend([0x0F, 1]);
++    out.extend([0x10, 1]);
++    out.push(0x11);
++    out.extend([0x1B, 1]);
++    out.extend([0x1C, 1]);
++    out.extend([0x1D, 1, 1, 2]);
++    // Method 0 has parameters, optional values and parameter names; then
++    // each class's constructor and static initialiser.
++    out.extend(u30(1 + 2 * classes.len()));
++    out.extend([2, 0, 1, 2, 0, 0x88, 1, 1, 3, 1, 1]);
++    for _ in 0..2 * classes.len() {
++        out.extend([0, 0, 0, 0]);
++    }
++    // One metadata entry of one pair.
++    out.extend([1, 1, 1, 1, 2]);
++    out.extend(u30(classes.len()));
++    for at in 0..classes.len() {
++        out.extend(u30(at + 1));
++        // A parent, a protected namespace, one interface.
++        out.extend([0, 0x08, 1, 1, 1]);
++        out.extend(u30(1 + 2 * at));
++        // A slot with a value, a constant without, a method with metadata.
++        out.extend([3]);
++        out.extend([1, 0x00, 1, 0, 1, 3]);
++        out.extend([1, 0x06, 2, 0, 0]);
++        out.extend([1, 0x41, 1, 0, 1, 0]);
++    }
++    for at in 0..classes.len() {
++        out.extend(u30(2 + 2 * at));
++        out.push(0);
++    }
++    // One script, whose trait is a class.
++    out.extend([1, 0, 1, 1, 0x04, 1, 0]);
++    out.extend(u30(1 + 2 * classes.len()));
++    // Method 0's body has an exception and a trait.
++    out.extend([
++        0, 1, 3, 0, 1, 1, 0x47, 1, 0, 1, 0, 1, 1, 1, 1, 0x00, 1, 0, 0,
++    ]);
++    for (at, class) in classes.iter().enumerate() {
++        out.extend(u30(1 + 2 * at));
++        out.extend([1, 1, 4, 5]);
++        out.extend(u30(class.code.len()));
++        out.extend(&class.code);
++        out.push(class.exceptions);
++        out.extend(vec![0; 5 * usize::from(class.exceptions)]);
++        out.push(0);
++        out.extend(u30(2 + 2 * at));
++        out.extend([0, 1, 4, 5, 1, 0x47, 0, 0]);
++    }
++    out
++}
+diff --git a/crates/larp-formats/src/gfx.rs b/crates/larp-formats/src/gfx.rs
+index 8a22292..c98a65d 100644
+--- a/crates/larp-formats/src/gfx.rs
++++ b/crates/larp-formats/src/gfx.rs
+@@ -8,6 +8,8 @@
+ use std::collections::HashMap;
+ use std::ops::Range;
+ 
++pub mod families;
++
+ /// Tag codes of the SWF tag stream.
+ const END: u16 = 0;
+ const SHOW_FRAME: u16 = 1;
+diff --git a/crates/larp-formats/src/gfx/families.rs b/crates/larp-formats/src/gfx/families.rs
+new file mode 100644
+index 0000000..9dbeab2
+--- /dev/null
++++ b/crates/larp-formats/src/gfx/families.rs
+@@ -0,0 +1,648 @@
++//! Ported from VIctory-Neo (KyleS98/VIctory-Neo, crates/victory-formats/src/gfx/families.rs, GPL-3.0-or-later).
++
++//! One movie out of three that draw the same sprites: each sprite of
++//! [`merge`]'s movie holds three child sprites, one per movie, for a script
++//! to keep one of. Ids, class names and export names stay the first movie's.
++//!
++//! Shape tags are copied, never rewritten; only their ids change. Movies
++//! built of any tag this module does not know are refused.
++
++use std::collections::{HashMap, HashSet};
++
++use super::{
++    Change, DEFINE_SHAPE_3, DEFINE_SPRITE, END, LONG_TAG, Movie, PLACE_OBJECT_2, SHOW_FRAME,
++    SYMBOL_CLASS, Tag, placements, tags, u16_at,
++};
++
++const SET_BACKGROUND_COLOR: u16 = 9;
++const FRAME_LABEL: u16 = 43;
++const EXPORT_ASSETS: u16 = 56;
++const FILE_ATTRIBUTES: u16 = 69;
++const DO_ABC: u16 = 82;
++const EXPORTER_INFO: u16 = 1000;
++
++/// How many movies are merged.
++pub const FAMILIES: usize = 3;
++/// The largest movie written: the icon movie is 28 KB (Series 1.0.2.1).
++const LARGEST_MERGED: usize = 256 << 10;
++/// The bytes of a `DoABC` tag before its name: flags.
++const ABC_FLAGS_BYTES: usize = 4;
++/// `PlaceObject2`: a character and a matrix (the form the title's own
++/// placements have), and the identity matrix (no scale, no rotation, a
++/// translation of zero bits).
++const PLACE_WITH_MATRIX: u8 = 0b110;
++const IDENTITY: u8 = 0;
++
++/// Why movies were not merged.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum MergeError {
++    /// A movie is not one this module reads whole, or has a tag it does not
++    /// know.
++    Unreadable,
++    /// The movies differ in more than their shapes.
++    Unalike,
++    /// A sprite is not one still picture of shapes of its movie.
++    UnexpectedSprite,
++    /// There are no ids left for the new characters.
++    NoIdsLeft,
++    /// The movie written is too large, or does not read back as the three.
++    NotAsWritten,
++}
++
++/// A sprite that only places shapes, in its own order: its id, its frame
++/// count, and each `PlaceObject2` body with the shape it places.
++#[derive(Clone, Debug, PartialEq, Eq)]
++struct Picture<'a> {
++    id: u16,
++    frames: u16,
++    placed: Vec<(u16, &'a [u8])>,
++}
++
++impl<'a> Picture<'a> {
++    /// `None` when the sprite has anything but placements of characters at
++    /// depths of their own.
++    fn read(body: &'a [u8]) -> Option<Self> {
++        let own = tags(body, 4..body.len())?;
++        let (end, placing) = own.split_last()?;
++        let whole = end.code == END && end.body.end == body.len();
++        if !whole || placing.iter().any(|tag| tag.code != PLACE_OBJECT_2) {
++            return None;
++        }
++        let mut depths = HashSet::new();
++        let mut placed = Vec::new();
++        for (tag, placement) in placing.iter().zip(placements(body, placing)?) {
++            let Change::Place(character) = placement.change else {
++                return None;
++            };
++            if !depths.insert(placement.depth) {
++                return None;
++            }
++            placed.push((character, body.get(tag.body.clone())?));
++        }
++        Some(Self {
++            id: u16_at(body, 0)?,
++            frames: u16_at(body, 2)?,
++            placed,
++        })
++    }
++
++    /// The sprite's body under another id, its shapes renamed by `name`.
++    fn renamed(&self, id: u16, name: impl Fn(u16) -> Option<u16>) -> Option<Vec<u8>> {
++        let mut out = [id.to_le_bytes(), self.frames.to_le_bytes()].concat();
++        for &(character, body) in &self.placed {
++            let mut body = body.to_vec();
++            body.get_mut(3..5)?
++                .copy_from_slice(&name(character)?.to_le_bytes());
++            out.extend(tag_bytes(PLACE_OBJECT_2, &body)?);
++        }
++        out.extend(tag_bytes(END, &[])?);
++        Some(out)
++    }
++}
++
++/// A tag, with the short header where its body fits one.
++fn tag_bytes(code: u16, body: &[u8]) -> Option<Vec<u8>> {
++    let short = u16::try_from(body.len()).ok().filter(|&len| len < LONG_TAG);
++    let mut out = ((code << 6) | short.unwrap_or(LONG_TAG))
++        .to_le_bytes()
++        .to_vec();
++    if short.is_none() {
++        out.extend(u32::try_from(body.len()).ok()?.to_le_bytes());
++    }
++    out.extend(body);
++    Some(out)
++}
++
++/// One of the movies, its characters by id.
++struct Family<'a> {
++    movie: Movie<'a>,
++    shapes: HashMap<u16, &'a [u8]>,
++    pictures: HashMap<u16, Picture<'a>>,
++}
++
++impl<'a> Family<'a> {
++    /// Reads a movie of known tags whose ids are each defined once and whose
++    /// sprites are pictures of shapes defined before them.
++    fn read(bytes: &'a [u8]) -> Result<Self, MergeError> {
++        let movie = Movie::parse(bytes).ok_or(MergeError::Unreadable)?;
++        let (mut shapes, mut pictures) = (HashMap::new(), HashMap::new());
++        for tag in &movie.tags {
++            let body = bytes.get(tag.body.clone()).ok_or(MergeError::Unreadable)?;
++            let fresh = match tag.code {
++                DEFINE_SHAPE_3 => {
++                    let id = u16_at(body, 0).ok_or(MergeError::Unreadable)?;
++                    !pictures.contains_key(&id) && shapes.insert(id, body).is_none()
++                }
++                DEFINE_SPRITE => {
++                    let picture = Picture::read(body).ok_or(MergeError::UnexpectedSprite)?;
++                    let known = |(shape, _): &(u16, &[u8])| shapes.contains_key(shape);
++                    if !picture.placed.iter().all(known) {
++                        return Err(MergeError::UnexpectedSprite);
++                    }
++                    !shapes.contains_key(&picture.id)
++                        && pictures.insert(picture.id, picture).is_none()
++                }
++                END | SHOW_FRAME | SET_BACKGROUND_COLOR | FRAME_LABEL | EXPORT_ASSETS
++                | FILE_ATTRIBUTES | SYMBOL_CLASS | DO_ABC | EXPORTER_INFO => true,
++                _ => return Err(MergeError::Unreadable),
++            };
++            if !fresh {
++                return Err(MergeError::Unreadable);
++            }
++        }
++        let ended = movie.tags.last().is_some_and(|tag| tag.code == END);
++        if !ended
++            || movie
++                .tags
++                .last()
++                .is_some_and(|tag| tag.body.end != bytes.len())
++        {
++            return Err(MergeError::Unreadable);
++        }
++        Ok(Self {
++            movie,
++            shapes,
++            pictures,
++        })
++    }
++
++    /// Whether the two movies have the same tags but for what their shapes
++    /// draw: the same header (its length apart), codes, shape ids and bytes
++    /// of every other tag.
++    fn alike(&self, other: &Self) -> bool {
++        let (a, b) = (&self.movie, &other.movie);
++        let header = |movie: &Movie| {
++            let after_length = movie.bytes.get(8..movie.first).map(<[u8]>::to_vec);
++            (movie.bytes.get(..4).map(<[u8]>::to_vec), after_length)
++        };
++        let same = |(x, y): (&Tag, &Tag)| {
++            let (one, two) = (a.bytes.get(x.body.clone()), b.bytes.get(y.body.clone()));
++            let id = |body: Option<&[u8]>| body.and_then(|body| u16_at(body, 0));
++            x.code == y.code
++                && if x.code == DEFINE_SHAPE_3 {
++                    id(one) == id(two)
++                } else {
++                    one == two
++                }
++        };
++        header(a) == header(b)
++            && a.tags.len() == b.tags.len()
++            && a.tags.iter().zip(&b.tags).all(same)
++    }
++}
++
++impl<'a> Movie<'a> {
++    /// The movie's only ActionScript block; `None` without one, or with
++    /// several.
++    #[must_use]
++    pub fn script(&self) -> Option<&'a [u8]> {
++        let mut blocks = self.bodies(DO_ABC);
++        let (Some(body), None) = (blocks.next(), blocks.next()) else {
++            return None;
++        };
++        body.get(script_start(body)?..)
++    }
++}
++
++/// Where the block starts in a `DoABC` body: after flags and a name.
++fn script_start(body: &[u8]) -> Option<usize> {
++    let name = body.get(ABC_FLAGS_BYTES..)?;
++    let end = name.iter().position(|&byte| byte == 0)?;
++    Some(ABC_FLAGS_BYTES + end + 1)
++}
++
++/// The `PlaceObject2` body of a child sprite.
++fn child_placement(depth: u16, child: u16) -> [u8; 6] {
++    let ([d0, d1], [c0, c1]) = (depth.to_le_bytes(), child.to_le_bytes());
++    [PLACE_WITH_MATRIX, d0, d1, c0, c1, IDENTITY]
++}
++
++/// What a `DoABC` body has before its block.
++fn before_script<'a>(movie: &Movie<'a>) -> Option<&'a [u8]> {
++    let body = movie.bodies(DO_ABC).next()?;
++    body.get(..script_start(body)?)
++}
++
++/// The ids not used yet, from one past the largest.
++struct FreshIds(u32);
++
++impl FreshIds {
++    fn next(&mut self) -> Result<u16, MergeError> {
++        let id = u16::try_from(self.0).map_err(|_| MergeError::NoIdsLeft)?;
++        self.0 += 1;
++        Ok(id)
++    }
++}
++
++/// One movie of the three `movies`, which differ in their shapes alone:
++/// every sprite becomes one of three child sprites, at depths 1, 2 and 3,
++/// that place what the sprite places in the first, second and third movie.
++/// `script` is its ActionScript block. All or nothing: a sprite that cannot
++/// be split refuses the whole, and the movie written is read back and
++/// compared with the three before it is returned.
++pub fn merge(movies: [&[u8]; FAMILIES], script: &[u8]) -> Result<Vec<u8>, MergeError> {
++    let [first, second, third] = movies.map(Family::read);
++    let families = [first?, second?, third?];
++    let [base, others @ ..] = &families;
++    if !others.iter().all(|other| base.alike(other)) {
++        return Err(MergeError::Unalike);
++    }
++    let merged = write(&families, script)?;
++    if merged.len() > LARGEST_MERGED || !reads_back(&merged, &families, script) {
++        return Err(MergeError::NotAsWritten);
++    }
++    Ok(merged)
++}
++
++fn write(families: &[Family; FAMILIES], script: &[u8]) -> Result<Vec<u8>, MergeError> {
++    const LOST: MergeError = MergeError::Unreadable;
++    let [base, ..] = families;
++    let movie = &base.movie;
++    let used = base.shapes.keys().chain(base.pictures.keys()).max();
++    let mut ids = FreshIds(used.map_or(1, |&id| u32::from(id) + 1));
++    // The name each family's shape has in the movie written, where it
++    // differs from the first movie's.
++    let mut renamed: [HashMap<u16, u16>; FAMILIES] = Default::default();
++    let mut out = movie.bytes.get(..movie.first).ok_or(LOST)?.to_vec();
++    for tag in &movie.tags {
++        let body = movie.bytes.get(tag.body.clone()).ok_or(LOST)?;
++        match tag.code {
++            DEFINE_SHAPE_3 => {
++                let id = u16_at(body, 0).ok_or(LOST)?;
++                out.extend(movie.bytes.get(tag.start..tag.body.end).ok_or(LOST)?);
++                for (family, names) in families.iter().zip(&mut renamed) {
++                    let drawn = *family.shapes.get(&id).ok_or(LOST)?;
++                    if drawn == body {
++                        continue;
++                    }
++                    let name = ids.next()?;
++                    names.insert(id, name);
++                    let copy = [&name.to_le_bytes()[..], drawn.get(2..).ok_or(LOST)?].concat();
++                    out.extend(tag_bytes(DEFINE_SHAPE_3, &copy).ok_or(LOST)?);
++                }
++            }
++            DEFINE_SPRITE => {
++                let id = u16_at(body, 0).ok_or(LOST)?;
++                let mut whole = id.to_le_bytes().to_vec();
++                whole.extend(body.get(2..4).ok_or(LOST)?);
++                for (depth, (family, names)) in (1u16..).zip(families.iter().zip(&renamed)) {
++                    let child = ids.next()?;
++                    let name = |shape: u16| Some(names.get(&shape).copied().unwrap_or(shape));
++                    let picture = family.pictures.get(&id).ok_or(LOST)?;
++                    let copy = picture.renamed(child, name).ok_or(LOST)?;
++                    out.extend(tag_bytes(DEFINE_SPRITE, &copy).ok_or(LOST)?);
++                    let place = child_placement(depth, child);
++                    whole.extend(tag_bytes(PLACE_OBJECT_2, &place).ok_or(LOST)?);
++                }
++                whole.extend(tag_bytes(END, &[]).ok_or(LOST)?);
++                out.extend(tag_bytes(DEFINE_SPRITE, &whole).ok_or(LOST)?);
++            }
++            DO_ABC => {
++                let before = before_script(movie).ok_or(LOST)?;
++                let body = [before, script].concat();
++                out.extend(tag_bytes(DO_ABC, &body).ok_or(LOST)?);
++            }
++            _ => out.extend(movie.bytes.get(tag.start..tag.body.end).ok_or(LOST)?),
++        }
++    }
++    let len = u32::try_from(out.len()).map_err(|_| LOST)?.to_le_bytes();
++    out.get_mut(4..8).ok_or(LOST)?.copy_from_slice(&len);
++    Ok(out)
++}
++
++/// Whether `merged`, read anew, holds what the three movies draw: every
++/// sprite of theirs with three children of its own, each placing, where and how its
++/// movie does, shapes whose bytes are its movie's.
++fn reads_back(merged: &[u8], families: &[Family; FAMILIES], script: &[u8]) -> bool {
++    let [base, ..] = families;
++    let Some(movie) = Movie::parse(merged) else {
++        return false;
++    };
++    let whole = movie
++        .tags
++        .last()
++        .is_some_and(|tag| tag.body.end == merged.len());
++    let kept = |code: u16| movie.bodies(code).eq(base.movie.bodies(code));
++    let others = [
++        END,
++        SHOW_FRAME,
++        SET_BACKGROUND_COLOR,
++        FRAME_LABEL,
++        EXPORT_ASSETS,
++        FILE_ATTRIBUTES,
++        SYMBOL_CLASS,
++        EXPORTER_INFO,
++    ];
++    let script_kept = movie.script() == Some(script)
++        && before_script(&movie) == before_script(&base.movie)
++        && merged.get(8..movie.first) == base.movie.bytes.get(8..base.movie.first);
++    if !whole || !others.into_iter().all(kept) || !script_kept {
++        return false;
++    }
++    let mut shapes: HashMap<u16, &[u8]> = HashMap::new();
++    let mut pictures: HashMap<u16, Picture> = HashMap::new();
++    let mut children = HashSet::new();
++    let mut outer = 0;
++    for tag in &movie.tags {
++        let Some(body) = merged.get(tag.body.clone()) else {
++            return false;
++        };
++        let fresh = |id| !shapes.contains_key(&id) && !pictures.contains_key(&id);
++        match tag.code {
++            DEFINE_SHAPE_3 => match u16_at(body, 0) {
++                Some(id) if fresh(id) => drop(shapes.insert(id, body)),
++                _ => return false,
++            },
++            DEFINE_SPRITE => match Picture::read(body) {
++                Some(picture) if fresh(picture.id) => {
++                    if base.pictures.contains_key(&picture.id) {
++                        outer += 1;
++                        let own = picture
++                            .placed
++                            .iter()
++                            .all(|&(child, _)| children.insert(child));
++                        if !own || !holds(&picture, families, &shapes, &pictures) {
++                            return false;
++                        }
++                    }
++                    pictures.insert(picture.id, picture);
++                }
++                _ => return false,
++            },
++            _ => {}
++        }
++    }
++    outer == base.pictures.len() && pictures.len() == outer * (1 + FAMILIES)
++}
++
++/// Whether a sprite of the movie written has one child per family that draws
++/// what the sprite of its id draws in that family's movie.
++fn holds(
++    sprite: &Picture,
++    families: &[Family; FAMILIES],
++    shapes: &HashMap<u16, &[u8]>,
++    pictures: &HashMap<u16, Picture>,
++) -> bool {
++    let child = |(depth, (family, &(child, place))): (u16, (&Family, &(u16, &[u8])))| {
++        let placed = *place == child_placement(depth, child);
++        let (Some(drawn), Some(original)) = (pictures.get(&child), family.pictures.get(&sprite.id))
++        else {
++            return false;
++        };
++        let same = |(&(shape, how), &(was, how_was)): (&(u16, &[u8]), &(u16, &[u8]))| {
++            let picture = |shapes: &HashMap<u16, &[u8]>, id: u16| {
++                shapes
++                    .get(&id)
++                    .and_then(|body| body.get(2..))
++                    .map(<[u8]>::to_vec)
++            };
++            let drawing = picture(shapes, shape);
++            drawing.is_some()
++                && drawing == picture(&family.shapes, was)
++                && how.get(..3) == how_was.get(..3)
++                && how.get(5..) == how_was.get(5..)
++        };
++        placed
++            && sprite.frames == original.frames
++            && drawn.frames == original.frames
++            && drawn.placed.len() == original.placed.len()
++            && drawn.placed.iter().zip(&original.placed).all(same)
++    };
++    sprite.placed.len() == FAMILIES && (1..).zip(families.iter().zip(&sprite.placed)).all(child)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::{
++        DEFINE_SHAPE_3, DEFINE_SPRITE, DO_ABC, END, EXPORT_ASSETS, Family, MergeError, Movie,
++        PLACE_OBJECT_2, Picture, SHOW_FRAME, SYMBOL_CLASS, merge, reads_back, tag_bytes,
++    };
++    use crate::gfx::{Change, Depth, PLACE_OBJECT_3};
++
++    fn tag(code: u16, body: &[u8]) -> Vec<u8> {
++        tag_bytes(code, body).unwrap()
++    }
++
++    fn shape(id: u16, picture: u8) -> Vec<u8> {
++        tag(
++            DEFINE_SHAPE_3,
++            &[id.to_le_bytes(), [picture, 0xEE]].concat(),
++        )
++    }
++
++    /// A placement with a matrix of its own.
++    fn place(depth: u8, shape: u16) -> Vec<u8> {
++        let [low, high] = shape.to_le_bytes();
++        tag(PLACE_OBJECT_2, &[0b110, depth, 0, low, high, 0x55, depth])
++    }
++
++    fn sprite(id: u16, own: &[Vec<u8>]) -> Vec<u8> {
++        let mut body = [id.to_le_bytes(), [0, 0]].concat();
++        body.extend(own.concat());
++        body.extend(tag(END, &[]));
++        tag(DEFINE_SPRITE, &body)
++    }
++
++    fn whole(tags: &[Vec<u8>]) -> Vec<u8> {
++        let mut bytes = b"GFX\x0b\0\0\0\0\0\0\x1e\x01\0".to_vec();
++        bytes.extend(tags.concat());
++        let len = u32::try_from(bytes.len()).unwrap().to_le_bytes();
++        bytes[4..8].copy_from_slice(&len);
++        bytes
++    }
++
++    /// The tags of a movie of two sprites, of two shapes and one; the
++    /// shapes 1 and 2 draw `pictures`, the shape 4 always the same.
++    fn parts(pictures: [u8; 2]) -> Vec<Vec<u8>> {
++        let table = [&[1, 0, 3, 0][..], b"a.Icon\0"].concat();
++        vec![
++            shape(1, pictures[0]),
++            shape(2, pictures[1]),
++            sprite(3, &[place(1, 1), place(2, 2)]),
++            shape(4, 0x44),
++            sprite(5, &[place(1, 4)]),
++            tag(EXPORT_ASSETS, &table),
++            tag(DO_ABC, b"\x01\0\0\0frame\0old script"),
++            tag(SYMBOL_CLASS, &table),
++            tag(SHOW_FRAME, &[]),
++            tag(END, &[]),
++        ]
++    }
++
++    fn movies() -> [Vec<u8>; 3] {
++        [[1, 2], [11, 12], [21, 2]].map(|pictures| whole(&parts(pictures)))
++    }
++
++    fn merged(movies: &[Vec<u8>; 3]) -> Result<Vec<u8>, MergeError> {
++        merge([&movies[0], &movies[1], &movies[2]], b"new script")
++    }
++
++    /// The pictures each child of each sprite draws, by the sprite's id.
++    fn drawn(movie: &[u8], id: u16) -> Vec<Vec<u8>> {
++        let movie = Movie::parse(movie).unwrap();
++        let sprites = movie.sprites().unwrap();
++        let placed = |id: u16| -> Vec<(Depth, u16)> {
++            let sprite = sprites.iter().find(|sprite| sprite.id == id).unwrap();
++            let change = |p: &crate::gfx::Placement| match p.change {
++                Change::Place(character) => (p.depth, character),
++                ref other => panic!("{other:?}"),
++            };
++            sprite.placements.iter().map(change).collect()
++        };
++        let picture = |id: u16| {
++            let mut bodies = movie.bodies(DEFINE_SHAPE_3);
++            bodies.find(|body| body[..2] == id.to_le_bytes()).unwrap()[2]
++        };
++        let children = placed(id);
++        let depths: Vec<Depth> = children.iter().map(|&(depth, _)| depth).collect();
++        assert_eq!(depths, [Depth(1), Depth(2), Depth(3)]);
++        let child = |&(_, child): &(Depth, u16)| {
++            let shapes = placed(child);
++            shapes.iter().map(|&(_, shape)| picture(shape)).collect()
++        };
++        children.iter().map(child).collect()
++    }
++
++    #[test]
++    fn each_sprite_holds_its_picture_of_each_movie() {
++        let merged = merged(&movies()).unwrap();
++
++        assert_eq!(drawn(&merged, 3), [[1, 2], [11, 12], [21, 2]]);
++        assert_eq!(drawn(&merged, 5), [[0x44], [0x44], [0x44]]);
++    }
++
++    #[test]
++    fn names_and_every_other_tag_stay_and_the_script_is_the_new_one() {
++        let original = whole(&parts([1, 2]));
++        let merged = merged(&movies()).unwrap();
++
++        let (old, new) = (
++            Movie::parse(&original).unwrap(),
++            Movie::parse(&merged).unwrap(),
++        );
++        assert_eq!(new.classes(), old.classes());
++        assert_eq!(old.script(), Some(&b"old script"[..]));
++        assert_eq!(new.script(), Some(&b"new script"[..]));
++        let kept = new.bodies(DO_ABC).next().unwrap();
++        assert!(kept.starts_with(b"\x01\0\0\0frame\0"));
++        for code in [EXPORT_ASSETS, SHOW_FRAME, END] {
++            assert!(new.bodies(code).eq(old.bodies(code)), "{code}");
++        }
++        // A shape drawn the same in two movies is there once.
++        assert_eq!(new.bodies(DEFINE_SHAPE_3).count(), 3 + 3);
++        assert_eq!(new.sprites().unwrap().len(), 2 + 6);
++    }
++
++    #[test]
++    fn a_placements_matrix_is_kept() {
++        let merged = merged(&movies()).unwrap();
++        let movie = Movie::parse(&merged).unwrap();
++        let pictures: Vec<Picture> = movie
++            .bodies(DEFINE_SPRITE)
++            .map(|body| Picture::read(body).unwrap())
++            .filter(|picture| picture.id > 5)
++            .collect();
++        assert_eq!(pictures.len(), 6);
++        for picture in pictures {
++            for (depth, (_, body)) in (1u8..).zip(picture.placed) {
++                assert_eq!(body[..3], [0b110, depth, 0]);
++                assert_eq!(body[5..], [0x55, depth]);
++            }
++        }
++    }
++
++    #[test]
++    fn movies_that_differ_in_more_than_their_shapes_are_refused() {
++        let mut parts_changed = parts([21, 2]);
++        parts_changed[4] = sprite(5, &[place(2, 4)]);
++        let mut movies = movies();
++        movies[2] = whole(&parts_changed);
++        assert_eq!(merged(&movies), Err(MergeError::Unalike));
++
++        let mut shorter = parts([21, 2]);
++        shorter.remove(8);
++        movies[2] = whole(&shorter);
++        assert_eq!(merged(&movies), Err(MergeError::Unalike));
++    }
++
++    fn with_part(at: usize, part: &[u8]) -> Result<Vec<u8>, MergeError> {
++        let changed = [[1, 2], [11, 12], [21, 2]].map(|pictures| {
++            let mut parts = parts(pictures);
++            parts[at] = part.to_vec();
++            whole(&parts)
++        });
++        merged(&changed)
++    }
++
++    #[test]
++    fn one_sprite_that_is_no_still_picture_refuses_the_whole() {
++        let mask = tag(PLACE_OBJECT_2, &[0x46, 1, 0, 4, 0, 0, 0, 0]);
++        let unread = tag(PLACE_OBJECT_3, &[0, 0, 1, 0]);
++        for own in [
++            vec![mask],
++            vec![unread],
++            vec![place(1, 4), tag(SHOW_FRAME, &[]), place(2, 4)],
++            vec![place(1, 4), place(1, 4)],
++            // A sprite in place of a shape, and a shape not defined.
++            vec![place(1, 3)],
++            vec![place(1, 99)],
++        ] {
++            let refused = with_part(4, &sprite(5, &own));
++            assert_eq!(refused, Err(MergeError::UnexpectedSprite), "{own:?}");
++        }
++    }
++
++    #[test]
++    fn a_tag_not_known_an_id_defined_twice_or_no_movie_is_refused() {
++        let refused = Err(MergeError::Unreadable);
++        // DefineShape4.
++        assert_eq!(with_part(3, &tag(83, &[4, 0, 0])), refused);
++        assert_eq!(with_part(3, &shape(1, 9)), refused);
++        assert_eq!(with_part(3, &shape(3, 9)), refused);
++        assert_eq!(with_part(6, &tag(DO_ABC, b"\0\0\0\0unended")), refused);
++        let mut cut = movies();
++        cut[1].truncate(30);
++        assert_eq!(merged(&cut), refused);
++    }
++
++    #[test]
++    fn ids_past_the_last_one_refuse_the_whole() {
++        let full = [[1, 2], [11, 12], [21, 2]].map(|pictures| {
++            let mut parts = parts(pictures);
++            parts[3] = shape(0xFFF8, 0x44);
++            parts[4] = sprite(0xFFF9, &[place(1, 0xFFF8)]);
++            whole(&parts)
++        });
++        // Six ids are left, for three shapes and six sprites.
++        assert_eq!(merged(&full), Err(MergeError::NoIdsLeft));
++    }
++
++    #[test]
++    fn a_movie_too_large_once_merged_is_refused() {
++        let movies = [1u8, 2, 3].map(|picture| {
++            let mut parts = parts([picture, 2]);
++            let mut body = vec![1, 0];
++            body.extend(vec![picture; 100 << 10]);
++            parts[0] = tag(DEFINE_SHAPE_3, &body);
++            whole(&parts)
++        });
++        assert_eq!(merged(&movies), Err(MergeError::NotAsWritten));
++    }
++
++    #[test]
++    fn reading_back_finds_any_byte_changed_in_what_was_written() {
++        let movies = movies();
++        let merged = merged(&movies).unwrap();
++        let [a, b, c] = movies
++            .each_ref()
++            .map(|movie| Family::read(movie).ok().unwrap());
++        let families = [a, b, c];
++        assert!(reads_back(&merged, &families, b"new script"));
++        // All but the first bytes, which name the kind and the version.
++        for at in 4..merged.len() {
++            let mut changed = merged.clone();
++            changed[at] ^= 1;
++            assert!(!reads_back(&changed, &families, b"new script"), "{at}");
++        }
++    }
++}
+diff --git a/crates/larp-formats/src/lib.rs b/crates/larp-formats/src/lib.rs
+index acf2c44..1e61891 100644
+--- a/crates/larp-formats/src/lib.rs
++++ b/crates/larp-formats/src/lib.rs
+@@ -5,6 +5,7 @@
+ //! BCPack textures, audio codecs (XMA2, Opus), and the zlib streams used by
+ //! hardware decompression.
+ 
++pub mod abc;
+ pub mod bcpack;
+ pub mod gfx;
+ pub mod texture;
+diff --git a/crates/larp-game/src/lib.rs b/crates/larp-game/src/lib.rs
+index 27df224..46a8ac5 100644
+--- a/crates/larp-game/src/lib.rs
++++ b/crates/larp-game/src/lib.rs
+@@ -27,6 +27,10 @@ pub const KNOWN_BUILDS: &[KnownBuild] = &[KnownBuild {
+     key_prompts: prompts::HookOffsets {
+         movie_address_builder: prompts::PointerOffset(0x62f_3388),
+         string_assign: prompts::CodeOffset(0xeb_ba60),
++        version_text: prompts::live::VersionText {
++            literal: prompts::DataOffset(0x678_970b),
++            load: prompts::CodeOffset(0x4d1_8ee0),
++        },
+     },
+ }];
+ 
+diff --git a/crates/larp-game/src/prompts.rs b/crates/larp-game/src/prompts.rs
+index e51578c..9fa81f3 100644
+--- a/crates/larp-game/src/prompts.rs
++++ b/crates/larp-game/src/prompts.rs
+@@ -7,8 +7,10 @@
+ //! gamepad binds to the icon's control. [`playstation`] redraws the letters
+ //! of the buttons as a PlayStation pad's symbols. [`hook`] hands the redrawn
+ //! movie to the title. The movie is recognised by its structure, and nothing
+-//! of it is kept here. Prompts do not follow rebinding or a device change,
+-//! and the title's animated prompts keep their own pictures.
++//! of it is kept here. Prompts do not follow rebinding, and the title's
++//! animated prompts keep their own pictures. They follow a device change
++//! through [`live`], unless `LARP_PROMPTS` forces a family or
++//! `LARP_PROMPTS_LIVE` is `off`.
+ 
+ use std::collections::{HashMap, HashSet};
+ use std::sync::OnceLock;
+@@ -25,6 +27,11 @@ use larp_formats::gfx::{
+ mod font;
+ #[cfg(windows)]
+ pub mod hook;
++#[cfg_attr(
++    not(windows),
++    allow(dead_code, reason = "only the Windows hook draws the icon movie")
++)]
++pub mod live;
+ mod playstation;
+ 
+ /// What the icon movie's button pictures become.
+@@ -40,7 +47,7 @@ impl Style {
+     /// `movie` redrawn in this style, its lettering from `glyph`.
+     #[cfg_attr(
+         not(windows),
+-        expect(dead_code, reason = "only the Windows hook redraws the movie")
++        allow(dead_code, reason = "only the Windows hook redraws the movie")
+     )]
+     pub(crate) fn redraw(
+         self,
+@@ -62,6 +69,10 @@ pub struct PointerOffset(pub u32);
+ #[derive(Debug, Clone, Copy)]
+ pub struct CodeOffset(pub u32);
+ 
++/// An offset from an image's base to a byte of data.
++#[derive(Debug, Clone, Copy)]
++pub struct DataOffset(pub u32);
++
+ /// Where a build keeps what the hook needs.
+ #[derive(Debug, Clone, Copy)]
+ pub struct HookOffsets {
+@@ -70,6 +81,8 @@ pub struct HookOffsets {
+     pub movie_address_builder: PointerOffset,
+     /// The function that assigns C text to a UI runtime string.
+     pub string_assign: CodeOffset,
++    /// The text that tells the icons which family to show.
++    pub version_text: live::VersionText,
+ }
+ 
+ /// The icon numbers and the gamepad controls each one pictures: the
+@@ -632,6 +645,42 @@ pub(crate) mod fixtures {
+             .collect()
+     }
+ 
++    /// `movie` with `tag` as its first tag, after its 13-byte header.
++    pub(crate) fn with_first_tag(movie: &[u8], tag: &[u8]) -> Vec<u8> {
++        let mut bytes = [&movie[..13], tag, &movie[13..]].concat();
++        let len = u32::try_from(bytes.len()).unwrap().to_le_bytes();
++        bytes[4..8].copy_from_slice(&len);
++        bytes
++    }
++
++    /// The tags of a movie after its 13-byte header: code and body.
++    pub(crate) fn fixture_tags(movie: &[u8]) -> Vec<(u16, &[u8])> {
++        let mut found = Vec::new();
++        let mut at = 13;
++        while at < movie.len() {
++            let head = u16::from_le_bytes([movie[at], movie[at + 1]]);
++            let (body, len) = if head & 0x3F == 0x3F {
++                let long = u32::from_le_bytes(movie[at + 2..at + 6].try_into().unwrap());
++                (at + 6, usize::try_from(long).unwrap())
++            } else {
++                (at + 2, usize::from(head & 0x3F))
++            };
++            found.push((head >> 6, &movie[body..body + len]));
++            at = body + len;
++        }
++        found
++    }
++
++    /// The movie of `parts` with an ActionScript block of `constructors`.
++    pub(crate) fn live_movie(
++        parts: &Parts,
++        constructors: &[super::live::abc_fixture::Constructor],
++    ) -> Vec<u8> {
++        let block = super::live::abc_fixture::block(constructors);
++        let body = [&b"\x01\0\0\0frame\0"[..], &block].concat();
++        with_first_tag(&parts.movie(), &tag(82, &body))
++    }
++
+     /// The parts of a movie, for a test to change before it is built.
+     pub(crate) struct Parts {
+         pub(crate) shapes: Vec<u16>,
+@@ -690,8 +739,8 @@ mod tests {
+     use larp_formats::gfx::{Contour, Edge, Point};
+ 
+     use super::fixtures::{
+-        DEFINE_SHAPE_3, PLACE_OBJECT_3, SHOW_FRAME, icon_movie, known_icons, mask, parts, picture,
+-        place, tag,
++        DEFINE_SHAPE_3, PLACE_OBJECT_3, SHOW_FRAME, fixture_tags, icon_movie, known_icons, mask,
++        parts, picture, place, tag, with_first_tag,
+     };
+     use super::{Glyph, ICONS, Refusal, controls, icon_number, input_labels, key_caps, key_label, label};
+ 
+@@ -723,29 +772,6 @@ mod tests {
+             .collect()
+     }
+ 
+-    /// `movie` with `tag` as its first tag, after its 13-byte header.
+-    fn with_first_tag(movie: &[u8], tag: &[u8]) -> Vec<u8> {
+-        let mut bytes = [&movie[..13], tag, &movie[13..]].concat();
+-        let len = u32::try_from(bytes.len()).unwrap().to_le_bytes();
+-        bytes[4..8].copy_from_slice(&len);
+-        bytes
+-    }
+-
+-    /// The tags of a fixture movie (all with long headers) after its
+-    /// 13-byte header: code and body.
+-    fn fixture_tags(movie: &[u8]) -> Vec<(u16, &[u8])> {
+-        let mut found = Vec::new();
+-        let mut at = 13;
+-        while at < movie.len() {
+-            let code = u16::from_le_bytes([movie[at], movie[at + 1]]) >> 6;
+-            let len = u32::from_le_bytes(movie[at + 2..at + 6].try_into().unwrap());
+-            let end = at + 6 + usize::try_from(len).unwrap();
+-            found.push((code, &movie[at + 6..end]));
+-            at = end;
+-        }
+-        found
+-    }
+-
+     /// The body of each shape tag of a fixture movie, by the shape's id.
+     fn shape_bodies(movie: &[u8]) -> Vec<(u16, &[u8])> {
+         fixture_tags(movie)
+diff --git a/crates/larp-game/src/prompts/hook.rs b/crates/larp-game/src/prompts/hook.rs
+index 2c7d125..ed9c87d 100644
+--- a/crates/larp-game/src/prompts/hook.rs
++++ b/crates/larp-game/src/prompts/hook.rs
+@@ -7,6 +7,11 @@
+ //! later loads the icon movie by name is answered with the copy's address;
+ //! one that asks while the copy is still being drawn gets the original.
+ //! Nothing else about a request changes.
++//!
++//! Where [`install`] is given a family, a copy with three families of
++//! pictures ([`super::live`]) is served instead, and [`show_family`] says
++//! which family the title's icons show. A title or a movie that is not as
++//! expected gets the copy above.
+ 
+ use std::cell::OnceCell;
+ use std::ffi::{CString, c_char, c_void};
+@@ -14,10 +19,12 @@ use std::mem::offset_of;
+ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+ 
++use larp_core::pad::{PromptDevice, PromptFamily};
+ use larp_formats::gfx;
+ use larp_loader::{LoadedImage, SlotError};
+ 
+-use super::{HookOffsets, Refusal, Style, font::Fonts};
++use super::live::{self, LiveRefusal, VersionText};
++use super::{DataOffset, HookOffsets, Refusal, Style, font::Fonts};
+ 
+ /// The size of the buffer a string's text is read into: text of 511 bytes
+ /// and its NUL at most.
+@@ -87,7 +94,163 @@ static TITLE: OnceLock<Title> = OnceLock::new();
+ 
+ /// What the icon movie is redrawn as, set once with the hook; key caps
+ /// until then.
+-static STYLE: OnceLock<Style> = OnceLock::new();
++static STYLE: OnceLock<Option<Style>> = OnceLock::new();
++
++fn style() -> Option<Style> {
++    STYLE.get().copied().unwrap_or(Some(Style::KeyCaps))
++}
++
++/// The title's version text, checked at [`install`] and before each write,
++/// and the family it is to name.
++struct Version {
++    image: LoadedImage,
++    literal: DataOffset,
++    shown: Mutex<Shown>,
++}
++
++/// What the version text is to name, and whether it may be written.
++#[derive(Clone, Copy, Debug)]
++struct Shown {
++    family: PromptFamily,
++    state: ShownState,
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum ShownState {
++    /// No movie of three families is served yet: nothing is written.
++    Waiting,
++    /// One is, and the text names the family.
++    Served,
++    /// The movie could not be built, or a write failed: never written again.
++    Off,
++}
++
++/// Set by [`install`] where the families follow the device.
++static VERSION: OnceLock<Version> = OnceLock::new();
++
++/// What [`Version::write`] did.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum FamilyShown {
++    /// The icons the title places from now on show the family.
++    Now,
++    /// They will, once the title has loaded its icon movie.
++    Later,
++    /// The prompts do not follow the device.
++    Never,
++}
++
++/// Whether the literal and the instruction that loads it are as known.
++///
++/// # Safety
++///
++/// `image` is mapped.
++unsafe fn version_text_is_known(image: &LoadedImage, version: VersionText) -> bool {
++    let load = version.load;
++    // SAFETY: forwarded from the caller.
++    let code = unsafe { image.bytes_at(load.0, live::LOAD_BYTES) };
++    // SAFETY: as above.
++    let family = unsafe { version_family(image, version.literal) };
++    let loads = code.is_some_and(|code| live::loads_literal(&code, load, version.literal));
++    let in_code = image.code_address(load.0).is_ok();
++    in_code && loads && family == Some(PromptFamily::Xbox)
++}
++
++/// The family the literal names; `None` when its bytes are not as known.
++///
++/// # Safety
++///
++/// `image` is mapped.
++unsafe fn version_family(image: &LoadedImage, literal: DataOffset) -> Option<PromptFamily> {
++    // SAFETY: forwarded from the caller.
++    let bytes = unsafe { image.bytes_at(literal.0.checked_sub(1)?, live::LITERAL_BYTES) }?;
++    live::version_family(&bytes)
++}
++
++impl Version {
++    fn shown(&self) -> MutexGuard<'_, Shown> {
++        self.shown.lock().unwrap_or_else(PoisonError::into_inner)
++    }
++
++    /// Makes the literal name the family of `shown`, if it is served. Once
++    /// the literal's bytes are not as known, nothing is written any more.
++    fn write(&self, shown: &mut Shown) -> FamilyShown {
++        match shown.state {
++            ShownState::Waiting => return FamilyShown::Later,
++            ShownState::Off => return FamilyShown::Never,
++            ShownState::Served => {}
++        }
++        // SAFETY: `install` was given the mapped image, which stays mapped.
++        let written = match unsafe { version_family(&self.image, self.literal) } {
++            None => Err("its bytes are not as known".to_owned()),
++            Some(named) if named == shown.family => Ok(()),
++            // SAFETY: as above; the byte is the literal's first one, just
++            // checked, and only this function, under its lock, writes it.
++            Some(_) => unsafe {
++                self.image
++                    .write_data_byte(self.literal.0, live::mark(shown.family))
++            }
++            .map_err(|error| error.to_string()),
++        };
++        match written {
++            Ok(()) => FamilyShown::Now,
++            Err(why) => {
++                shown.state = ShownState::Off;
++                tracing::warn!(why, "prompts: the version text is left alone, the family stays");
++                FamilyShown::Never
++            }
++        }
++    }
++
++    /// The movie of three families is served from now on, or never.
++    fn movie_built(&self, built: Result<usize, LiveRefusal>) {
++        let mut shown = self.shown();
++        if shown.state != ShownState::Waiting {
++            return;
++        }
++        match built {
++            Ok(bytes) => {
++                shown.state = ShownState::Served;
++                let family = shown.family;
++                let now = self.write(&mut shown);
++                drop(shown);
++                tracing::info!(
++                    bytes,
++                    ?family,
++                    ?now,
++                    "prompts: the icon movie holds three families and follows the device"
++                );
++            }
++            Err(refusal) => {
++                shown.state = ShownState::Off;
++                drop(shown);
++                tracing::warn!(
++                    ?refusal,
++                    "prompts: the icon movie is not as expected, the family chosen at launch stays"
++                );
++            }
++        }
++    }
++}
++
++/// Makes the icons the title places from now on show `family`, that of
++/// `device`, and logs it. Called from any thread; at most one byte of the
++/// title's data is written.
++pub fn show_family(family: PromptFamily, device: PromptDevice) {
++    let Some(version) = VERSION.get() else {
++        return;
++    };
++    let mut shown = version.shown();
++    shown.family = family;
++    let done = version.write(&mut shown);
++    drop(shown);
++    match done {
++        FamilyShown::Now => tracing::info!(?family, ?device, "prompts: family changed"),
++        FamilyShown::Later => {
++            tracing::info!(?family, ?device, "prompts: family to show once the icons load");
++        }
++        FamilyShown::Never => {}
++    }
++}
+ 
+ /// Whether a movie has been answered with a copy yet, so that the first
+ /// answer is logged.
+@@ -155,13 +318,18 @@ pub enum Refused {
+     NotATitlePointer,
+     #[error("the hook is already placed")]
+     AlreadyPlaced,
++    #[error("the version text is not where this build has it, the prompts cannot follow the device")]
++    NotTheVersionText,
+     #[error(transparent)]
+     Slot(#[from] SlotError),
+ }
+ 
+ /// Replaces the title's movie address pointer with [`movie_address`], which
+-/// answers with the icon movie redrawn in `style`. The pointer is read and
+-/// checked, and the title's functions kept, before it is written.
++/// answers with the icon movie redrawn in `style`, or with three families
++/// showing `live` first. The pointer is read and checked, and the title's
++/// functions kept, before it is written. Where the version text is not as
++/// known, `live` is left out with a warning. Returns whether the prompts
++/// follow the device.
+ ///
+ /// # Safety
+ ///
+@@ -170,8 +338,17 @@ pub enum Refused {
+ pub unsafe fn install(
+     image: &LoadedImage,
+     offsets: HookOffsets,
+-    style: Style,
+-) -> Result<(), Refused> {
++    style: Option<Style>,
++    mut live: Option<PromptFamily>,
++) -> Result<bool, Refused> {
++    // SAFETY: the image is mapped, per the caller.
++    if live.is_some() && !unsafe { version_text_is_known(image, offsets.version_text) } {
++        if style.is_none() {
++            return Err(Refused::NotTheVersionText);
++        }
++        tracing::warn!("prompts: {}", Refused::NotTheVersionText);
++        live = None;
++    }
+     let assign_string = image.code_address(offsets.string_assign.0)?;
+     let slot = offsets.movie_address_builder.0;
+     // SAFETY: no title thread runs, per the caller.
+@@ -192,12 +369,24 @@ pub unsafe fn install(
+             assign_string: std::mem::transmute::<usize, AssignString>(assign_string),
+         }
+     };
++    let version = live.map(|first| Version {
++        image: image.clone(),
++        literal: offsets.version_text.literal,
++        shown: Mutex::new(Shown {
++            family: first,
++            state: ShownState::Waiting,
++        }),
++    });
+     TITLE.set(title).map_err(|_| Refused::AlreadyPlaced)?;
+     STYLE.set(style).map_err(|_| Refused::AlreadyPlaced)?;
+     let hook: BuildAddress = movie_address;
+     // SAFETY: no title thread runs, per the caller.
+     unsafe { image.write_pointer(slot, hook as usize) }?;
+-    Ok(())
++    let follows = version.is_some();
++    if let Some(version) = version {
++        VERSION.set(version).map_err(|_| Refused::AlreadyPlaced)?;
++    }
++    Ok(follows)
+ }
+ 
+ /// A movie in memory, as the title's address text names it:
+@@ -331,17 +520,32 @@ fn redrawn(original: Box<[u8]>) -> Option<&'static [u8]> {
+     }
+     let fonts = OnceCell::new();
+     let glyph = |character| fonts.get_or_init(Fonts::open).glyph(character);
+-    let style = STYLE.get().copied().unwrap_or(Style::KeyCaps);
+-    let warning = match style.redraw(&original, &glyph) {
+-        Ok(drawn) => {
+-            let drawn = drawn.into_boxed_slice();
+-            let mut kept = kept();
+-            if let Some(redrawn) = drawn_before(&kept) {
++    let named = VERSION.get().is_some_and(|version| version.shown().state != ShownState::Off);
++    if named {
++        match live::three_families(&original, &glyph) {
++            Ok(merged) => {
++                let bytes = merged.len();
++                let redrawn = keep_drawn(original, merged);
++                if let Some(version) = VERSION.get() {
++                    version.movie_built(Ok(bytes));
++                }
+                 return Some(redrawn);
+             }
+-            let redrawn: &'static [u8] = Box::leak(drawn);
+-            kept.drawn.push(Drawn { original, redrawn });
+-            drop(kept);
++            Err(LiveRefusal::Drawing(Refusal::NotIconMovie)) => return None,
++            Err(refusal) => {
++                if let Some(version) = VERSION.get() {
++                    version.movie_built(Err(refusal));
++                }
++            }
++        }
++    }
++    let Some(style) = style() else {
++        refuse(original);
++        return None;
++    };
++    let warning = match style.redraw(&original, &glyph) {
++        Ok(drawn) => {
++            let redrawn = keep_drawn(original, drawn);
+             match style {
+                 Style::KeyCaps => tracing::info!(
+                     bytes = redrawn.len(),
+@@ -358,13 +562,29 @@ fn redrawn(original: Box<[u8]>) -> Option<&'static [u8]> {
+         Err(Refusal::Unreadable) => Warning::Unreadable,
+         Err(Refusal::NothingDrawn) => Warning::NothingDrawn,
+     };
++    refuse(original);
++    warn_once(warning);
++    None
++}
++
++/// Keeps the copy drawn of `original`, for good, unless another thread kept
++/// its own meanwhile.
++fn keep_drawn(original: Box<[u8]>, drawn: Vec<u8>) -> &'static [u8] {
++    let mut kept = kept();
++    if let Some(drawn) = kept.drawn.iter().find(|drawn| drawn.original == original) {
++        return drawn.redrawn;
++    }
++    let redrawn: &'static [u8] = drawn.leak();
++    kept.drawn.push(Drawn { original, redrawn });
++    redrawn
++}
++
++/// Remembers an icon movie that could not be redrawn.
++fn refuse(original: Box<[u8]>) {
+     let mut kept = kept();
+     if kept.refused.len() < MOST_DRAWN && !kept.refused.contains(&original) {
+         kept.refused.push(original);
+     }
+-    drop(kept);
+-    warn_once(warning);
+-    None
+ }
+ 
+ /// Keeps a redrawn copy of the movie at `memory` when it is the icon movie,
+@@ -418,13 +638,20 @@ fn serve(title: &Title, out: *mut UiString, name: UiString, memory: &InMemory) {
+     // way the title's function has just assigned it; the text is copied.
+     unsafe { (title.assign_string)(out, text.as_ptr()) };
+     if !SERVED.swap(true, Ordering::Relaxed) {
+-        match STYLE.get().copied().unwrap_or(Style::KeyCaps) {
+-            Style::KeyCaps => {
++        let live = VERSION
++            .get()
++            .is_some_and(|version| version.shown().state == ShownState::Served);
++        match style() {
++            _ if live => {
++                tracing::info!("prompts: the title loads the icon movie with our pictures");
++            }
++            Some(Style::KeyCaps) => {
+                 tracing::info!("prompts: the title loads the icon movie with key caps");
+             }
+-            Style::PlayStation => {
++            Some(Style::PlayStation) => {
+                 tracing::info!("prompts: the title loads the icon movie with PlayStation symbols");
+             }
++            None => {}
+         }
+     }
+ }
+diff --git a/crates/larp-game/src/prompts/live.rs b/crates/larp-game/src/prompts/live.rs
+new file mode 100644
+index 0000000..fa96a03
+--- /dev/null
++++ b/crates/larp-game/src/prompts/live.rs
+@@ -0,0 +1,464 @@
++//! Ported from VIctory-Neo (KyleS98/VIctory-Neo, crates/victory-game/src/prompts/live.rs, GPL-3.0-or-later).
++
++//! Prompts that follow the device in use while the title runs.
++//!
++//! [`three_families`] builds one icon movie that holds every icon three
++//! times, as the title draws it, as a PlayStation picture and as a key cap,
++//! and writes into each icon's class a constructor that keeps one of the
++//! three: the one the version text of the UI runtime's `Capabilities` class
++//! names. The title makes that text anew from a literal of its own at each
++//! reading, and none of its movies reads it. [`version_family`] and
++//! [`loads_literal`] recognise the literal and the code that reads it, so
++//! that [`super::hook`] writes its first byte only where both are as known.
++//!
++//! An icon the title places after a change shows the new family; one already
++//! on screen keeps its picture until it is placed again.
++
++use std::collections::HashSet;
++
++use larp_core::pad::PromptFamily;
++use larp_formats::abc::{Abc, AbcError, keep_one_child};
++use larp_formats::gfx::Movie;
++use larp_formats::gfx::families::{MergeError, merge};
++
++use super::{CodeOffset, DataOffset, Glyph, ICONS, Refusal, Style, icon_number};
++
++/// Where a build keeps the text the icons' constructors read.
++#[derive(Debug, Clone, Copy)]
++pub struct VersionText {
++    /// The first byte of the literal.
++    pub literal: DataOffset,
++    /// The instruction that loads the literal's address.
++    pub load: CodeOffset,
++}
++
++/// The literal after its first byte: a byte-pattern signature.
++const LITERAL_TAIL: &str = "IN 10,1,0,0";
++/// How many bytes [`version_family`] looks at: the NUL before the literal,
++/// the literal and its own NUL.
++pub(crate) const LITERAL_BYTES: u32 = 14;
++/// `lea rdx, [rip + disp32]`, without the displacement.
++const LEA_RDX: [u8; 3] = [0x48, 0x8D, 0x15];
++/// How many bytes [`loads_literal`] looks at: the `lea`.
++pub(crate) const LOAD_BYTES: u32 = 7;
++
++/// The class and the property the constructors read.
++const CAPABILITIES: (&str, &str) = ("flash.system", "Capabilities");
++const VERSION: &str = "version";
++
++/// The literal's first byte for a family; the title's own for Xbox.
++pub(crate) const fn mark(family: PromptFamily) -> u8 {
++    match family {
++        PromptFamily::Xbox => b'W',
++        PromptFamily::PlayStation => b'P',
++        PromptFamily::Keys => b'K',
++    }
++}
++
++/// The whole text for a family.
++fn text(family: PromptFamily) -> String {
++    format!("{}{LITERAL_TAIL}", char::from(mark(family)))
++}
++
++/// The family the bytes around the literal name; `None` when they are not
++/// the literal's.
++pub(crate) fn version_family(bytes: &[u8]) -> Option<PromptFamily> {
++    let (&[0, first], rest) = bytes.split_first_chunk()? else {
++        return None;
++    };
++    let (tail, end) = rest.split_at_checked(LITERAL_TAIL.len())?;
++    if tail != LITERAL_TAIL.as_bytes() || end != [0] {
++        return None;
++    }
++    [
++        PromptFamily::Xbox,
++        PromptFamily::PlayStation,
++        PromptFamily::Keys,
++    ]
++    .into_iter()
++    .find(|&family| mark(family) == first)
++}
++
++/// Whether the instruction `code` at `load` loads the address of the byte at
++/// `literal` (offsets in one image).
++pub(crate) fn loads_literal(code: &[u8], load: CodeOffset, literal: DataOffset) -> bool {
++    let Some((opcode, displacement)) = code.split_first_chunk::<3>() else {
++        return false;
++    };
++    let Ok(displacement) = <[u8; 4]>::try_from(displacement) else {
++        return false;
++    };
++    *opcode == LEA_RDX
++        && load
++            .0
++            .checked_add(7)
++            .and_then(|next| next.checked_add_signed(i32::from_le_bytes(displacement)))
++            == Some(literal.0)
++}
++
++/// Why the movie of three families was not built.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) enum LiveRefusal {
++    /// A family could not be drawn.
++    Drawing(Refusal),
++    /// Its icons are not the ones known, each a sprite and a class of its own.
++    Icons,
++    /// It has no ActionScript block, or several, or one not read.
++    NoScript,
++    /// Its classes could not be changed.
++    Script(AbcError),
++    /// Its pictures could not be merged.
++    Merge(MergeError),
++}
++
++/// The class names of the movie's icons. `None` unless the movie has every
++/// icon known, once, and no sprite besides.
++fn icon_classes<'a>(movie: &Movie<'a>) -> Option<Vec<&'a [u8]>> {
++    let mut numbers = HashSet::new();
++    let mut sprites = HashSet::new();
++    let mut names = Vec::new();
++    for (sprite, name) in movie.classes()? {
++        let known = icon_number(name).filter(|number| ICONS.iter().any(|(n, _)| n == number));
++        let Some(number) = known else {
++            continue;
++        };
++        if !numbers.insert(number) || !sprites.insert(sprite) {
++            return None;
++        }
++        names.push(name);
++    }
++    let own: HashSet<u16> = movie.sprites()?.iter().map(|sprite| sprite.id).collect();
++    (numbers.len() == ICONS.len() && sprites == own).then_some(names)
++}
++
++/// The icon movie with three families of pictures in each icon: the movie's
++/// own, PlayStation's, and key caps labelled with `glyph`'s outlines, one
++/// kept by the icon's constructor. All or nothing: an icon
++/// that is not as known refuses the whole.
++pub(crate) fn three_families(
++    movie: &[u8],
++    glyph: &dyn Fn(char) -> Option<Glyph>,
++) -> Result<Vec<u8>, LiveRefusal> {
++    let draw = |style: Style| style.redraw(movie, glyph).map_err(LiveRefusal::Drawing);
++    let playstation = draw(Style::PlayStation)?;
++    let caps = draw(Style::KeyCaps)?;
++    let read = Movie::parse(movie).ok_or(LiveRefusal::Icons)?;
++    let classes = icon_classes(&read).ok_or(LiveRefusal::Icons)?;
++    let script = read.script().ok_or(LiveRefusal::NoScript)?;
++    let marks = [text(PromptFamily::PlayStation), text(PromptFamily::Keys)];
++    let script = Abc::parse(script)
++        .ok_or(LiveRefusal::NoScript)?
++        .with_constructors(&classes, |constants| {
++            let marks = [marks[0].as_str(), marks[1].as_str()];
++            keep_one_child(constants, CAPABILITIES, VERSION, marks)
++        })
++        .map_err(LiveRefusal::Script)?;
++    merge([movie, &playstation, &caps], &script).map_err(LiveRefusal::Merge)
++}
++
++#[cfg(test)]
++#[path = "../../../larp-formats/src/abc/fixture.rs"]
++pub(crate) mod abc_fixture;
++
++#[cfg(test)]
++mod tests {
++    use larp_core::pad::PromptFamily;
++    use larp_formats::abc::{Abc, AbcError};
++    use larp_formats::gfx::families::MergeError;
++    use larp_formats::gfx::{self, Change, Contour, Edge, Movie, Point, ShapeBody};
++
++    use std::collections::HashMap;
++
++    use super::super::fixtures::{
++        DEFINE_SHAPE_3, FIRST_SPRITE, Parts, fixture_tags, icon_movie, known_icons, live_movie,
++        parts, with_first_tag,
++    };
++    use super::super::{Glyph, ICONS, Refusal, Style};
++    use super::abc_fixture::{Constructor, plain};
++    use super::{
++        CodeOffset, DataOffset, LiveRefusal, VersionText, icon_classes, loads_literal, mark, text,
++        three_families, version_family,
++    };
++
++    fn square(_: char) -> Option<Glyph> {
++        Some(Glyph {
++            contours: vec![Contour {
++                start: [0.0, 0.0],
++                edges: [[0.0, 0.5], [0.5, 0.5], [0.5, 0.0], [0.0, 0.0]]
++                    .map(Edge::Line)
++                    .to_vec(),
++            }],
++            advance_ems: 0.6,
++        })
++    }
++
++    fn solid(id: u16, rgba: [u8; 4], [left, top, right, bottom]: [i32; 4]) -> ShapeBody {
++        let point = |x, y| Point { x, y };
++        let rectangle = Contour {
++            start: point(left, top),
++            edges: [
++                point(right, top),
++                point(right, bottom),
++                point(left, bottom),
++                point(left, top),
++            ]
++            .map(Edge::Line)
++            .to_vec(),
++        };
++        gfx::shape(id, rgba, &[rectangle]).unwrap()
++    }
++
++    fn with_bounded_shapes(movie: &[u8]) -> Vec<u8> {
++        let Some(read) = Movie::parse(movie) else {
++            return movie.to_vec();
++        };
++        let bodies: Vec<ShapeBody> = shape_bodies(movie)
++            .into_keys()
++            .map(|id| match id % 100 {
++                0 => solid(id, [0xFF; 4], [0, 0, 1280, 1280]),
++                1 => solid(id, [10, 20, 30, 0xFF], [200, 200, 1080, 1080]),
++                _ => solid(id, [10, 20, 30, 0xFF], [440, 320, 840, 960]),
++            })
++            .collect();
++        read.replace_shapes(&bodies).unwrap()
++    }
++
++    fn live(movie: &[u8]) -> Result<Vec<u8>, LiveRefusal> {
++        three_families(&with_bounded_shapes(movie), &square)
++    }
++
++    fn known_parts() -> Parts {
++        parts(&known_icons())
++    }
++
++    fn classes(parts: &Parts) -> Vec<Constructor> {
++        let names: Vec<&str> = parts
++            .classes
++            .iter()
++            .map(|(_, name)| name.as_str())
++            .collect();
++        plain(&names)
++    }
++
++    #[test]
++    fn every_icon_gets_three_children_and_a_new_constructor() {
++        let parts = known_parts();
++        let original = live_movie(&parts, &[classes(&parts), plain(&["Other"])].concat());
++
++        let merged = live(&original).unwrap();
++
++        let movie = Movie::parse(&merged).unwrap();
++        assert_eq!(movie.classes(), Movie::parse(&original).unwrap().classes());
++        let sprites = movie.sprites().unwrap();
++        for at in 0..u16::try_from(ICONS.len()).unwrap() {
++            let icon = sprites.iter().find(|s| s.id == FIRST_SPRITE + at).unwrap();
++            let children: Vec<u16> = icon
++                .placements
++                .iter()
++                .map(|placement| match placement.change {
++                    Change::Place(child) => child,
++                    other => panic!("{other:?}"),
++                })
++                .collect();
++            assert_eq!(children.len(), 3);
++            assert!(
++                children
++                    .iter()
++                    .all(|child| sprites.iter().any(|s| s.id == *child))
++            );
++        }
++        let before = Movie::parse(&original).unwrap().script().unwrap();
++        let after = movie.script().unwrap();
++        let (before, after) = (Abc::parse(before).unwrap(), Abc::parse(after).unwrap());
++        assert_eq!(before.class_names(), after.class_names());
++        assert_eq!(before.body_count(), after.body_count());
++        let has = |text: &str| {
++            let script = movie.script().unwrap();
++            script.windows(text.len()).any(|w| w == text.as_bytes())
++        };
++        assert!(has(&text(PromptFamily::PlayStation)) && has(&text(PromptFamily::Keys)));
++        assert!(!has(&text(PromptFamily::Xbox)), "Xbox is what is left");
++    }
++
++    /// The body of each shape of a movie after its id, by the id.
++    fn shape_bodies(movie: &[u8]) -> HashMap<u16, Vec<u8>> {
++        fixture_tags(movie)
++            .into_iter()
++            .filter(|&(code, _)| code == DEFINE_SHAPE_3)
++            .map(|(_, body)| (u16::from_le_bytes([body[0], body[1]]), body[2..].to_vec()))
++            .collect()
++    }
++
++    #[test]
++    fn the_children_are_in_the_order_the_constructors_count_on() {
++        let parts = known_parts();
++        let original = with_bounded_shapes(&live_movie(&parts, &classes(&parts)));
++        let merged = live(&original).unwrap();
++        let movie = Movie::parse(&merged).unwrap();
++        let sprites = movie.sprites().unwrap();
++        let placed = |id: u16, at: usize| {
++            let sprite = sprites.iter().find(|sprite| sprite.id == id).unwrap();
++            match sprite.placements[at].change {
++                Change::Place(character) => character,
++                other => panic!("{other:?}"),
++            }
++        };
++        let shapes = shape_bodies(&merged);
++        let keys = Style::KeyCaps.redraw(&original, &square).unwrap();
++        let playstation = Style::PlayStation.redraw(&original, &square).unwrap();
++        // Icon 30, the A button: its three shapes are 3000 and the two after.
++        let (at, _) = ICONS
++            .iter()
++            .enumerate()
++            .find(|(_, icon)| icon.0 == 30)
++            .unwrap();
++        let icon = FIRST_SPRITE + u16::try_from(at).unwrap();
++        for (child, family) in [&original, &playstation, &keys].into_iter().enumerate() {
++            let expected = shape_bodies(family);
++            for shape in 0..3 {
++                let drawn = placed(placed(icon, child), shape);
++                let id = 3000 + u16::try_from(shape).unwrap();
++                assert_eq!(shapes[&drawn], expected[&id], "{child} {shape}");
++            }
++        }
++        // The first mark names the second child, the second one the third.
++        let script = movie.script().unwrap();
++        let at = |family| {
++            let text = text(family);
++            script
++                .windows(text.len())
++                .position(|w| w == text.as_bytes())
++        };
++        assert!(at(PromptFamily::PlayStation) < at(PromptFamily::Keys));
++    }
++
++    #[test]
++    fn a_movie_that_is_not_the_icon_movie_or_has_no_block_is_refused() {
++        let other = live(b"GFX\x0b\x0d\0\0\0\0\0\0\0\0");
++        assert_eq!(other, Err(LiveRefusal::Drawing(Refusal::NotIconMovie)));
++        let none = live(&icon_movie(&known_icons()));
++        assert_eq!(none, Err(LiveRefusal::NoScript));
++        let parts = known_parts();
++        let whole = live_movie(&parts, &classes(&parts));
++        let twice = with_first_tag(&whole, &super::super::fixtures::tag(82, b"\0\0\0\0\0"));
++        assert_eq!(live(&twice), Err(LiveRefusal::NoScript));
++    }
++
++    #[test]
++    fn an_icon_too_many_too_few_or_there_twice_refuses_the_whole() {
++        let refused = |icons: &[(u32, Vec<u16>)]| {
++            let parts = parts(icons);
++            live(&live_movie(&parts, &classes(&parts)))
++        };
++        let mut more = known_icons();
++        more.push((3, vec![1, 2]));
++        assert_eq!(refused(&more), Err(LiveRefusal::Icons));
++        let mut fewer = known_icons();
++        fewer.pop();
++        assert_eq!(refused(&fewer), Err(LiveRefusal::Icons));
++        let mut twice = known_icons();
++        twice.push((30, vec![1, 2]));
++        assert_eq!(refused(&twice), Err(LiveRefusal::Icons));
++        // Two names for one sprite.
++        let mut shared = known_parts();
++        shared.classes[1].0 = shared.classes[0].0;
++        let movie = live_movie(&shared, &classes(&shared));
++        assert_eq!(icon_classes(&Movie::parse(&movie).unwrap()), None);
++    }
++
++    #[test]
++    fn a_constructor_that_is_not_the_plain_one_refuses_the_whole() {
++        let parts = known_parts();
++        let mut constructors = classes(&parts);
++        constructors[7].code = vec![0xD0, 0x30, 0x47];
++        assert_eq!(
++            live(&live_movie(&parts, &constructors)),
++            Err(LiveRefusal::Script(AbcError::UnexpectedConstructor))
++        );
++        constructors.remove(7);
++        assert_eq!(
++            live(&live_movie(&parts, &constructors)),
++            Err(LiveRefusal::Script(AbcError::NoSuchClass))
++        );
++    }
++
++    #[test]
++    fn a_sprite_that_changes_over_time_refuses_the_whole() {
++        let mut parts = known_parts();
++        let still = super::super::fixtures::tag(super::super::fixtures::SHOW_FRAME, &[]);
++        parts.sprites[4].1.push(still);
++        let movie = live_movie(&parts, &classes(&parts));
++        assert_eq!(
++            live(&movie),
++            Err(LiveRefusal::Merge(MergeError::UnexpectedSprite))
++        );
++    }
++
++    /// The bytes around the literal while it names `family`.
++    fn literal(family: PromptFamily) -> Vec<u8> {
++        [&[0][..], text(family).as_bytes(), &[0]].concat()
++    }
++
++    #[test]
++    fn the_literal_is_recognised_for_the_three_families_and_no_other_bytes() {
++        use PromptFamily::{Keys, PlayStation, Xbox};
++        for family in [Xbox, PlayStation, Keys] {
++            let bytes = literal(family);
++            assert_eq!(bytes.len(), super::LITERAL_BYTES as usize);
++            assert_eq!(version_family(&bytes), Some(family));
++            for at in 0..bytes.len() {
++                let mut changed = bytes.clone();
++                changed[at] ^= 0x20;
++                assert_eq!(version_family(&changed), None, "{at}");
++            }
++            assert_eq!(version_family(&bytes[..bytes.len() - 1]), None);
++            assert_eq!(version_family(&[&bytes[..], &[0]].concat()), None);
++        }
++        assert_eq!(version_family(&[]), None);
++        assert_eq!([Xbox, PlayStation, Keys].map(mark), *b"WPK");
++    }
++
++    #[test]
++    fn the_load_is_recognised_by_its_instruction_and_its_target() {
++        let load = CodeOffset(0x1000);
++        // The next instruction is at 0x1007.
++        let code = [0x48, 0x8D, 0x15, 0xF9, 0x1F, 0, 0];
++        assert!(loads_literal(&code, load, DataOffset(0x3000)));
++        assert!(!loads_literal(&code, load, DataOffset(0x3001)));
++        assert!(!loads_literal(
++            &code,
++            CodeOffset(0x1001),
++            DataOffset(0x3000)
++        ));
++        assert!(!loads_literal(&code[..6], load, DataOffset(0x3000)));
++        let mut other = code;
++        other[2] = 0x0D;
++        assert!(!loads_literal(&other, load, DataOffset(0x3000)));
++        let backwards = [0x48, 0x8D, 0x15, 0xF9, 0xF7, 0xFF, 0xFF];
++        assert!(loads_literal(&backwards, load, DataOffset(0x800)));
++        assert!(!loads_literal(
++            &code,
++            CodeOffset(u32::MAX),
++            DataOffset(0x3000)
++        ));
++        let known: VersionText = crate::KNOWN_BUILDS[0].key_prompts.version_text;
++        assert_ne!(known.literal.0, known.load.0);
++    }
++
++    /// The user's own icon movie, whose path `LARP_TEST_ICON_MOVIE` names
++    /// (skipped when unset): every check passes on it. The movie built is
++    /// written to the path `LARP_TEST_ICON_MOVIE_OUT` names, if set.
++    #[test]
++    fn the_users_icon_movie_is_merged() {
++        let Some(path) = std::env::var_os("LARP_TEST_ICON_MOVIE") else {
++            return;
++        };
++        let movie = std::fs::read(path).unwrap();
++        let merged = three_families(&movie, &square).unwrap();
++        if let Some(out) = std::env::var_os("LARP_TEST_ICON_MOVIE_OUT") {
++            let out = std::path::PathBuf::from(out);
++            larp_core::ensure_outside_repo(&out).unwrap();
++            std::fs::write(out, merged).unwrap();
++        }
++    }
++}
+diff --git a/crates/larp-hle/src/modules/gameinput.rs b/crates/larp-hle/src/modules/gameinput.rs
+index 1d222b2..4f1441a 100644
+--- a/crates/larp-hle/src/modules/gameinput.rs
++++ b/crates/larp-hle/src/modules/gameinput.rs
+@@ -20,6 +20,8 @@ use std::sync::{Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
+ use std::thread::ThreadId;
+ use std::time::{Duration, Instant};
+ 
++use larp_core::pad::{DeviceSwitch, KeyWatch, PadPose, PadWatch, PromptDevice, PromptFamily};
++
+ use super::xasync::{E_INVALIDARG, E_NOTIMPL};
+ use super::xgameruntime::{HRESULT, S_OK};
+ use crate::{HleExport, HleModule};
+@@ -855,6 +857,124 @@ fn now() -> u64 {
+     START.elapsed().as_micros() as u64
+ }
+ 
++/// Tells which device the player uses, and shows its family.
++struct Follow {
++    pads: [PadWatch; PADS],
++    keys: KeyWatch,
++    switch: DeviceSwitch,
++    shown: PromptFamily,
++    show: fn(PromptFamily, PromptDevice),
++}
++
++/// Set once, by [`follow_prompts`]; the poll thread is its only user after.
++static FOLLOW: Mutex<Option<Follow>> = Mutex::new(None);
++
++/// From now on calls `show` with the family of the device the player uses,
++/// whenever it changes; the prompts show `first` now. The poll thread makes
++/// the calls.
++#[cfg(windows)]
++pub fn follow_prompts(first: PromptFamily, show: fn(PromptFamily, PromptDevice)) {
++    *lock(&FOLLOW) = Some(Follow::new(first, show));
++}
++
++impl PadState {
++    fn pose(&self) -> PadPose {
++        PadPose {
++            buttons: self.buttons,
++            triggers: [self.left_trigger, self.right_trigger],
++            sticks: [[self.left_x, self.left_y], [self.right_x, self.right_y]],
++        }
++    }
++}
++
++impl Follow {
++    #[cfg_attr(not(windows), allow(dead_code))]
++    fn new(first: PromptFamily, show: fn(PromptFamily, PromptDevice)) -> Self {
++        Self {
++            pads: Default::default(),
++            keys: KeyWatch::default(),
++            switch: DeviceSwitch::default(),
++            shown: first,
++            show,
++        }
++    }
++
++    /// Takes in what one poll read: the pads, and the keys and mouse buttons
++    /// `held`; `family_of` tells the family of a pad in use.
++    fn observe(
++        &mut self,
++        now: Duration,
++        pads: &[Option<PadState>; PADS],
++        held: Vec<u8>,
++        family_of: impl FnOnce(usize) -> PromptFamily,
++    ) {
++        let mut used = Vec::new();
++        for (slot, (watch, pad)) in self.pads.iter_mut().zip(pads).enumerate() {
++            let was = watch.present();
++            if watch.used(pad.as_ref().map(PadState::pose).as_ref()) {
++                used.push(PromptDevice::Pad(slot));
++            }
++            if was && !watch.present() {
++                self.switch.gone(PromptDevice::Pad(slot));
++            }
++        }
++        if self.keys.used(now, held, [0.0; 2]) {
++            used.push(PromptDevice::Keyboard);
++        }
++        let Some(device) = self.switch.observe(now, &used) else {
++            return;
++        };
++        let family = match device {
++            PromptDevice::Keyboard => PromptFamily::Keys,
++            PromptDevice::Pad(slot) => family_of(slot),
++        };
++        if family != self.shown {
++            self.shown = family;
++            (self.show)(family, device);
++        }
++    }
++}
++
++#[cfg(test)]
++#[test]
++fn the_prompts_follow_the_device_in_use() {
++    static SHOWN: Mutex<Vec<(PromptFamily, PromptDevice)>> = Mutex::new(Vec::new());
++    let show = |family, device| SHOWN.lock().unwrap().push((family, device));
++    let mut follow = Follow::new(PromptFamily::PlayStation, show);
++    let mut at = 0;
++    let mut poll = |pads: [Option<PadState>; PADS], held: &[u8]| {
++        at += 1;
++        let family_of = |slot| match slot {
++            0 => PromptFamily::PlayStation,
++            _ => PromptFamily::Xbox,
++        };
++        follow.observe(Duration::from_secs(at), &pads, held.to_vec(), family_of);
++        std::mem::take(&mut *SHOWN.lock().unwrap())
++    };
++    let rest = Some(PadState::default());
++    let pressed = Some(PadState {
++        buttons: A,
++        ..PadState::default()
++    });
++    let keyboard = [(PromptFamily::Keys, PromptDevice::Keyboard)];
++
++    assert_eq!(poll([rest, rest, None, None], &[]), []);
++    // The family already shown: nothing to say.
++    assert_eq!(poll([pressed, rest, None, None], &[]), []);
++    assert_eq!(poll([rest, rest, None, None], &[b'W']), keyboard);
++    assert_eq!(
++        poll([rest, pressed, None, None], &[b'W']),
++        [(PromptFamily::Xbox, PromptDevice::Pad(1))]
++    );
++    assert_eq!(poll([rest, None, None, None], &[]), []);
++    assert_eq!(
++        poll([pressed, None, None, None], &[]),
++        [(PromptFamily::PlayStation, PromptDevice::Pad(0))]
++    );
++    // A mouse button.
++    assert_eq!(poll([rest, None, None, None], &[0x01]), keyboard);
++}
++
+ impl Hub {
+     fn new(source: Box<dyn Source>) -> &'static Hub {
+         let hub = Box::into_raw(Box::new(Hub {
+@@ -946,6 +1066,21 @@ impl Hub {
+             stats::poll_host(wait, typed.elapsed());
+             (pads, keys)
+         };
++        if let Some(follow) = lock(&FOLLOW).as_mut() {
++            let held = keys
++                .iter()
++                .map(|key| key.virtual_key)
++                .chain(mouse::buttons_held())
++                .collect();
++            let family = |_: usize| {
++                if playstation::connected_now() {
++                    PromptFamily::PlayStation
++                } else {
++                    PromptFamily::Xbox
++                }
++            };
++            follow.observe(START.elapsed(), &pads, held, family);
++        }
+         #[cfg(feature = "diagnostics")]
+         let keys = record_keys(keys);
+         let keys = perf_key(keys);
+diff --git a/crates/larp-hle/src/modules/gameinput/mouse.rs b/crates/larp-hle/src/modules/gameinput/mouse.rs
+index c1ca8e9..f0d4076 100644
+--- a/crates/larp-hle/src/modules/gameinput/mouse.rs
++++ b/crates/larp-hle/src/modules/gameinput/mouse.rs
+@@ -2930,6 +2930,15 @@ fn any_bound_vk_held(keys: &[KeyState], mb: u32, vks: &[u8]) -> bool {
+     vks.iter().any(|&vk| bound_vk_held(keys, mb, vk))
+ }
+ 
++/// The mouse buttons held, by their virtual keys.
++pub(super) fn buttons_held() -> Vec<u8> {
++    let mb = MOUSE_BUTTONS.load(Ordering::Relaxed);
++    [0x01, 0x02, 0x04, 0x05, 0x06]
++        .into_iter()
++        .filter(|&vk| bound_vk_held(&[], mb, vk))
++        .collect()
++}
++
+ /// Whether `vk` names a mouse button (Mouse1..Mouse5), not a keyboard key.
+ fn is_mouse_vk(vk: u8) -> bool {
+     matches!(vk, 0x01 | 0x02 | 0x04 | 0x05 | 0x06)
+diff --git a/crates/larp-hle/src/modules/gameinput/playstation.rs b/crates/larp-hle/src/modules/gameinput/playstation.rs
+index 12493e4..e157c62 100644
+--- a/crates/larp-hle/src/modules/gameinput/playstation.rs
++++ b/crates/larp-hle/src/modules/gameinput/playstation.rs
+@@ -171,6 +171,11 @@ pub(super) fn env_flag(name: &str) -> bool {
+ /// threads when pads connect or disconnect after launch).
+ static CONNECTED_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+ 
++/// Whether a PlayStation pad is connected now.
++pub(super) fn connected_now() -> bool {
++    CONNECTED_NOW.load(std::sync::atomic::Ordering::Acquire)
++}
++
+ /// Set when the process is exiting so every open pad sends a trigger release
+ /// (`0x05`) and motor stop `(0, 0)` before termination.
+ static RELEASING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+diff --git a/crates/larp-loader/src/windows.rs b/crates/larp-loader/src/windows.rs
+index 7aa76b3..8ff48e0 100644
+--- a/crates/larp-loader/src/windows.rs
++++ b/crates/larp-loader/src/windows.rs
+@@ -348,6 +348,34 @@ impl LoadedImage {
+         Ok(self.base() + rva as usize)
+     }
+ 
++    /// The `len` bytes at `rva`, all in one section; `None` elsewhere.
++    ///
++    /// # Safety
++    ///
++    /// The image is mapped, with the bytes readable.
++    pub unsafe fn bytes_at(&self, rva: u32, len: u32) -> Option<Vec<u8>> {
++        self.in_code(rva, len)?;
++        let from = (self.base() + rva as usize) as *const u8;
++        // SAFETY: inside one section of the mapped image, readable per the
++        // caller; volatile, since another thread may write a byte of them.
++        Some((0..len as usize).map(|at| unsafe { from.add(at).read_volatile() }).collect())
++    }
++
++    /// Writes one byte of data, also while the title runs: its page is
++    /// writable for the write only, then has its protection back.
++    ///
++    /// # Safety
++    ///
++    /// The image is mapped, the byte is known to be what the caller takes it
++    /// for, and no other thread changes the protection of its page.
++    pub unsafe fn write_data_byte(&self, rva: u32, value: u8) -> Result<(), SlotError> {
++        if self.in_code(rva, 1) != Some(false) {
++            return Err(SlotError::NotDataByte { rva });
++        }
++        // SAFETY: a byte of a data section of the mapped image.
++        unsafe { write_byte((self.base() + rva as usize) as *mut u8, rva, value) }
++    }
++
+     /// The pointer in the slot at `rva`, read before a hook is placed there.
+     ///
+     /// # Safety
+@@ -528,12 +556,39 @@ pub enum SlotError {
+     Misaligned { rva: u32 },
+     #[error("the pointer slot at {rva:#x} is not in a data section")]
+     NotData { rva: u32 },
++    #[error("{rva:#x} is not in a read-only or data section")]
++    NotDataByte { rva: u32 },
+     #[error("{rva:#x} is not in a code section")]
+     NotCode { rva: u32 },
+     #[error("the page of the slot at {rva:#x} could not be made writable: {error}")]
+     Unwritable { rva: u32, error: std::io::Error },
+ }
+ 
++/// Writes `value` into the byte at `at`, whose offset in its image is `rva`,
++/// making its page writable for the write only. One byte is written at once:
++/// a thread that reads it meanwhile sees the old value or the new one.
++///
++/// # Safety
++///
++/// `at` is a byte of data inside a mapped image.
++unsafe fn write_byte(at: *mut u8, rva: u32, value: u8) -> Result<(), SlotError> {
++    let mut old = 0;
++    // SAFETY: the byte is inside a mapped image, per the caller; its page
++    // stays readable throughout.
++    if unsafe { VirtualProtect(at as *const c_void, 1, PAGE_READWRITE, &mut old) } == 0 {
++        return Err(SlotError::Unwritable {
++            rva,
++            error: std::io::Error::last_os_error(),
++        });
++    }
++    // SAFETY: inside the image, now writable.
++    unsafe { at.write_volatile(value) };
++    let mut ignored = 0;
++    // SAFETY: restoring the protection we just changed.
++    unsafe { VirtualProtect(at as *const c_void, 1, old, &mut ignored) };
++    Ok(())
++}
++
+ unsafe fn write_slot(slot: *mut usize, rva: u32, value: usize) -> Result<(), SlotError> {
+     let mut old = 0;
+     if unsafe { VirtualProtect(slot as *const c_void, 8, PAGE_READWRITE, &mut old) } == 0 {
+@@ -547,3 +602,37 @@ unsafe fn write_slot(slot: *mut usize, rva: u32, value: usize) -> Result<(), Slo
+     unsafe { VirtualProtect(slot as *const c_void, 8, old, &mut ignored) };
+     Ok(())
+ }
++
++#[cfg(test)]
++mod tests {
++    use windows_sys::Win32::System::Memory::{
++        MEM_COMMIT, MEM_RESERVE, PAGE_READONLY, PAGE_READWRITE, VirtualAlloc, VirtualProtect,
++    };
++
++    use super::write_byte;
++
++    #[test]
++    fn a_byte_is_written_in_a_read_only_page_that_stays_read_only() {
++        // SAFETY: a page of our own, read and written while it is mapped.
++        unsafe {
++            let page: *mut u8 = VirtualAlloc(
++                std::ptr::null(),
++                4096,
++                MEM_RESERVE | MEM_COMMIT,
++                PAGE_READWRITE,
++            )
++            .cast();
++            assert!(!page.is_null());
++            page.write_bytes(b'.', 4096);
++            let mut old = 0;
++            assert_ne!(VirtualProtect(page.cast(), 4096, PAGE_READONLY, &mut old), 0);
++
++            write_byte(page.add(7), 7, b'P').unwrap();
++
++            let around = std::slice::from_raw_parts(page.add(6), 3);
++            assert_eq!(around, b".P.");
++            assert_ne!(VirtualProtect(page.cast(), 4096, PAGE_READWRITE, &mut old), 0);
++            assert_eq!(old, PAGE_READONLY);
++        }
++    }
++}
+diff --git a/docs/controls-and-input.md b/docs/controls-and-input.md
+index 3cd8e0e..f735ae1 100644
+--- a/docs/controls-and-input.md
++++ b/docs/controls-and-input.md
+@@ -82,7 +82,7 @@ Enhanced `larp.exe` includes **native HID support** over **both USB and Bluetoot
+ 1. **Close DS4Windows and Steam completely** before launching! Both tools intercept or create virtual Xbox controllers that conflict with native HID polling.
+ 2. Connect your DualSense or DualShock 4 via USB or Bluetooth and launch `series-s.cmd` or `series-x.cmd`.
+ 3. **PlayStation Prompts** (`Cross`, `Circle`, `Square`, `Triangle`, `L1`–`R2`, `Touchpad`) activate **automatically** when `LARP_PROMPTS=auto` detects a PlayStation controller.
+-4. **Full PS5 DualSense Features** activate **automatically** whenever a PlayStation pad is connected — including pads woken from sleep or plugged in **after** `larp` starts (build `1.0.2.1`; Xbox controllers keep stock Xbox rumble and trigger behavior while no PlayStation pad is connected, and `LARP_PROMPTS=auto` is still chosen once at start):
++4. **Full PS5 DualSense Features** activate **automatically** whenever a PlayStation pad is connected — including pads woken from sleep or plugged in **after** `larp` starts (build `1.0.2.1`; Xbox controllers keep stock Xbox rumble and trigger behavior while no PlayStation pad is connected, and with `LARP_PROMPTS=auto` the prompts follow the device in use unless `LARP_PROMPTS_LIVE=off`):
+    - **Adaptive Triggers** (`LARP_DS_TRIGGERS=1`, default auto): byte-accurate PS5 trigger effects (`Weapon`, `Feedback`, `MultiFeedback`, `Slope`, `Vibration`, `MultiVibration`) on L2 & R2 over USB and Bluetooth. Active triggers are automatically released (`0x05`) and rumble motors stopped when the game exits so triggers do not stay stiff.
+    - **R2 Vehicle Throttle Notch** & **PS5 Rumble Curve**: authentic PS5 70% R2 car throttle bump and PS5 dual-motor rumble split.
+    - **Dynamic Light Bar**: follows the title's live PS5 light bar effects (e.g. flashing red/blue police lights) unless overridden via `LARP_DS_LIGHTBAR`.
+@@ -112,7 +112,7 @@ Without extra files, `larp.exe` reads pads through **XInput**, which only sees X
+ 4. As with the DualSense, close Steam (Steam Input) and remappers such as DS4Windows / BetterJoy, so the pad isn't seen twice.
+ 
+ Notes:
+-- **Button prompts are chosen once at start.** If the pad is connected after the game has picked its prompts, `LARP_PROMPTS=auto` can show keyboard key caps. Force the style you want in `launch.ps1`: `$env:LARP_PROMPTS = 'xbox'`. Also make sure `LARP_CONTROLS` is not `mnk`.
++- **Button prompts follow the device in use.** With `LARP_PROMPTS=auto`, each icon the game places after a change shows the last device used, for example when the pause menu opens. `$env:LARP_PROMPTS_LIVE = 'off'` keeps the style chosen at start; forcing a style (`$env:LARP_PROMPTS = 'xbox'`) or setting `LARP_CONTROLS` to `mnk` or `pad` also turns this off.
+ - **Input starts once pipeline compilation reaches 100 %**, the same as for any pad.
+ - **A DualSense read by SDL gets no adaptive triggers or light bar effects** (see section 2). Leave `SDL3.dll` out if you only play with a PlayStation pad.
+ 
+diff --git a/docs/environment-variables.md b/docs/environment-variables.md
+index 8b3a82d..0717426 100644
+--- a/docs/environment-variables.md
++++ b/docs/environment-variables.md
+@@ -33,6 +33,7 @@ The bundled `series-s.cmd` / `series-x.cmd` launchers clear inherited `LARP_*` v
+ | `LARP_VEHICLE_AUTO_CENTER` | `1`/`on`, `auto`, `0`/`off` | `1` (on) | `0` keeps the vehicle camera where you left it (no auto-center); `auto` holds it free for 1.5 s after mouse motion, then auto-centers smoothly (build 1.0.2.1). Also `vehicle_auto_center` in `controls.ini`. |
+ | `LARP_KEYBOARD_DRIVING` | `0`, `1` | `1` in Classic PC, `0` otherwise | At the wheel, W / S are gas / brake, A / D steer, Space is the handbrake, and Shift / Ctrl lean (build 1.0.2.1). Also `keyboard_driving` in `controls.ini`. |
+ | `LARP_PROMPTS` | `auto`, `playstation`, `keys`, `xbox` | `auto` | In-game button icon style, chosen once at start. `auto` = key caps with `LARP_CONTROLS=mnk` or when no controller is connected, PlayStation symbols if a DualSense/DS4 is connected, otherwise Xbox; `keys` = PC keyboard key caps. |
++| `LARP_PROMPTS_LIVE` | `on`, `off` | `on` | With `LARP_PROMPTS=auto` and `LARP_CONTROLS=auto`, each button icon the title places shows the family of the last device used (Xbox, PlayStation or key caps), for example when the pause menu opens; `off` keeps the style chosen at start. |
+ | `LARP_DS_TRIGGERS` | `0`/`off`, `1`/`on`, `2`, `3` | auto (active while a PS pad is connected, including late-connected pads) | `1` forces the title's native PS5 adaptive triggers (`ps5_trigger`), dynamic light bar, R2 vehicle throttle notch, and PS5 rumble curve (build 1.0.2.1); `0` disables all hooks; `2` fixed strong test; `3` PS5 preset demo. Triggers are automatically released (`0x05`) and motors stopped on exit. |
+ | `LARP_DS_TRIGGER_STRENGTH` | `strong`, `medium`, `weak`, `off` | `strong` | Live adaptive-trigger force intensity scaling, matching the console trigger effect intensity setting. Also adjustable live in `F10 → Controls`. |
+ | `LARP_DS_TRIGGER_RUMBLE` | `wall` | dynamic vibration (`0x26`) | Scalar trigger rumble fallback style: default uses dynamic 28–80 Hz vibration (`0x26`); set `wall` for rigid feedback (`0x21`). |
+diff --git a/linux/config.example.env b/linux/config.example.env
+index 77c00dd..ae0cdd9 100644
+--- a/linux/config.example.env
++++ b/linux/config.example.env
+@@ -29,6 +29,7 @@
+ # LARP_REFLEX="boost"
+ # LARP_DISPLAY_MODE="borderless"
+ # LARP_PROMPTS="auto"
++# LARP_PROMPTS_LIVE="on"
+ 
+ # Linux / Proton / RADV tuning & workarounds (all optional):
+ # Move compiled pipeline cache to another drive (#512):

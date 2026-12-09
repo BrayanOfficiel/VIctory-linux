@@ -1,0 +1,83 @@
+diff --git a/apps/keybinds-editor/src/conf.rs b/apps/keybinds-editor/src/conf.rs
+index e637f33..577dd18 100644
+--- a/apps/keybinds-editor/src/conf.rs
++++ b/apps/keybinds-editor/src/conf.rs
+@@ -2,7 +2,8 @@
+ //!
+ //! `keybinds.conf` from the editor's side: lines stay where they are, the
+ //! bindings change, and the file goes back the way it was read. The names
+-//! match what `gameinput.rs` parses, exactly and case-sensitively.
++//! match what `Conf::load` parses, case apart; a rewritten line takes the
++//! editor's spelling.
+ 
+ use std::path::Path;
+ 
+@@ -35,14 +36,15 @@ pub const ACTIONS: [(&str, (f32, f32)); 24] = [
+     ("RightStickRight", (874.0, 817.0)),
+ ];
+ 
+-/// The one spelling each action answers to. `gameinput.rs` binds `Menu` and
+-/// `Start` to the same button, and `Back` and `View`, so the editor reads a
+-/// line under either name and shows it under the ACTIONS one.
+-fn canon(name: &str) -> &str {
+-    match name {
+-        "Menu" => "Start",
+-        "Back" => "View",
+-        other => other,
++/// The one spelling each action answers to, lowercase. `Conf::load` reads
++/// names case apart and binds `Menu` and `Start` to the same button, and
++/// `Back` and `View`, so the editor reads a line under any of these and
++/// shows it under the ACTIONS one.
++fn canon(name: &str) -> String {
++    match name.to_ascii_lowercase().as_str() {
++        "menu" => "start".to_owned(),
++        "back" => "view".to_owned(),
++        other => other.to_owned(),
+     }
+ }
+ 
+@@ -89,7 +91,7 @@ pub fn fresh(template: &str) -> String {
+     let mut out = String::new();
+     for line in template.lines() {
+         let button = assignment(line)
+-            .is_some_and(|(name, _)| ACTIONS.iter().any(|(a, _)| *a == canon(name)));
++            .is_some_and(|(name, _)| ACTIONS.iter().any(|(a, _)| canon(a) == canon(name)));
+         if !button {
+             out.push_str(line);
+             out.push('\n');
+@@ -107,13 +109,12 @@ pub fn set_binding(text: &mut String, action: &str, keys: &[&str]) {
+     let line = format!("{action} = {}", keys.join(" "));
+     let want = canon(action);
+     let mut replaced = false;
+-    let mut seen: Vec<&str> = Vec::new();
++    let mut seen: Vec<String> = Vec::new();
+     let mut kept: Vec<String> = Vec::new();
+     for old in text.lines() {
+-        let body = old.split('#').next().unwrap_or("").trim();
+-        match body.split_once('=') {
++        match assignment(old) {
+             Some((name, _)) => {
+-                let other = canon(name.trim());
++                let other = canon(name);
+                 if other == want {
+                     if !replaced {
+                         kept.push(line.clone());
+@@ -285,6 +286,18 @@ mod tests {
+         assert!(managed(text, "RB"));
+     }
+ 
++    #[test]
++    fn names_read_case_apart_and_rewrite_canonically() {
++        let mut text = "layout = azerty\na = Enter\nmenu = Esc\nA = K\n".to_owned();
++        assert!(is_azerty(&text));
++        assert_eq!(bound_keys(&text, "A"), ["Enter"]);
++        assert_eq!(bound_keys(&text, "Start"), ["Esc"]);
++        assert!(!managed(&text, "Start"));
++        set_binding(&mut text, "A", &["E"]);
++        set_option(&mut text, "Layout", "us");
++        assert_eq!(text, "Layout = us\nA = E\nmenu = Esc\n");
++    }
++
+     #[test]
+     fn a_new_file_keeps_the_examples_words_but_no_button() {
+         let example = include_str!("../../../docs/keybinds.example.conf");

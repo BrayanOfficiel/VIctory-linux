@@ -1,0 +1,238 @@
+diff --git a/crates/larp-hle/src/modules/gameinput/mouse.rs b/crates/larp-hle/src/modules/gameinput/mouse.rs
+index 97bb018..08b84ad 100644
+--- a/crates/larp-hle/src/modules/gameinput/mouse.rs
++++ b/crates/larp-hle/src/modules/gameinput/mouse.rs
+@@ -336,6 +336,97 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
+         about: "Keyboard fallback for Left Trigger (RMB always aims/brakes).",
+         default_text: "Z",
+     },
++    ControlMeta {
++        key: "melee",
++        aliases: &[],
++        label: "Melee: more keys (X)",
++        about: "More keys for Xbox X beside the Jump row's. Unbound by default (Classic PC profile: Mouse3, B).",
++        default_text: "none",
++    },
++    ControlMeta {
++        key: "confirm",
++        aliases: &[],
++        label: "Menu confirm (A)",
++        about: "A second key for Xbox A, meant for menus.",
++        default_text: "Enter",
++    },
++    ControlMeta {
++        key: "cancel",
++        aliases: &[],
++        label: "Menu cancel (B)",
++        about: "A second key for Xbox B, meant for menus.",
++        default_text: "Backspace",
++    },
++    ControlMeta {
++        key: "pause",
++        aliases: &[],
++        label: "Pause: second key (Start)",
++        about: "A second key for the Start button.",
++        default_text: "P",
++    },
++    ControlMeta {
++        key: "map",
++        aliases: &[],
++        label: "Map (Start)",
++        about: "One more key for the Start button.",
++        default_text: "M",
++    },
++    ControlMeta {
++        key: "dpad_up_alt",
++        aliases: &[],
++        label: "D-pad Up: second key",
++        about: "A second key for D-pad Up; it stays when the D-pad Up row is rebound.",
++        default_text: "1",
++    },
++    ControlMeta {
++        key: "dpad_down_alt",
++        aliases: &[],
++        label: "D-pad Down: second key",
++        about: "A second key for D-pad Down; it stays when the D-pad Down row is rebound.",
++        default_text: "2",
++    },
++    ControlMeta {
++        key: "dpad_left_alt",
++        aliases: &[],
++        label: "D-pad Left: second key",
++        about: "A second key for D-pad Left; it stays when the D-pad Left row is rebound.",
++        default_text: "3",
++    },
++    ControlMeta {
++        key: "dpad_right_alt",
++        aliases: &[],
++        label: "D-pad Right: second key",
++        about: "A second key for D-pad Right; it stays when the D-pad Right row is rebound.",
++        default_text: "4",
++    },
++    ControlMeta {
++        key: "look_up",
++        aliases: &[],
++        label: "Right stick up (keyboard)",
++        about: "Pushes the right stick up from the keyboard, for menus and minigames.",
++        default_text: "I",
++    },
++    ControlMeta {
++        key: "look_down",
++        aliases: &[],
++        label: "Right stick down (keyboard)",
++        about: "Pushes the right stick down from the keyboard, for menus and minigames.",
++        default_text: "K",
++    },
++    ControlMeta {
++        key: "look_left",
++        aliases: &[],
++        label: "Right stick left (keyboard)",
++        about: "Pushes the right stick left from the keyboard, for menus and minigames.",
++        default_text: "J",
++    },
++    ControlMeta {
++        key: "look_right",
++        aliases: &[],
++        label: "Right stick right (keyboard)",
++        about: "Pushes the right stick right from the keyboard, for menus and minigames.",
++        default_text: "L",
++    },
+     ControlMeta {
+         key: "handbrake",
+         aliases: &[],
+@@ -935,16 +1026,16 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
+     push_bind(&["dpaddown", "dpad_down"], 0x28, DOWN);
+     push_bind(&["dpadleft", "dpad_left"], 0x25, LEFT);
+     push_bind(&["dpadright", "dpad_right"], 0x27, RIGHT);
++    push_bind(&["dpad_up_alt"], b'1', UP);
++    push_bind(&["dpad_down_alt"], b'2', DOWN);
++    push_bind(&["dpad_left_alt"], b'3', LEFT);
++    push_bind(&["dpad_right_alt"], b'4', RIGHT);
+     // `melee`: more keys for X beside jump's, none by default.
+     for vk in key_for(&["melee"], 0) {
+         if vk != 0 {
+             buttons.push((vk, X));
+         }
+     }
+-    buttons.push((b'1', UP));
+-    buttons.push((b'2', DOWN));
+-    buttons.push((b'3', LEFT));
+-    buttons.push((b'4', RIGHT));
+ 
+     let single_key = |names: &[&str], default: u8| -> u8 {
+         for &name in names {
+@@ -1040,8 +1131,7 @@ fn seat_only(key: &str) -> bool {
+ 
+ /// The keys `keybinds.conf` brings into a second action through
+ /// `controls.ini` (see `keybinds::collisions`). Each F10 row holds its keys
+-/// as F10 shows them; the binding keys without a row count only when the
+-/// file names them. Shift, Ctrl and Alt compare with their hands.
++/// as F10 shows them. Shift, Ctrl and Alt compare with their hands.
+ fn keybinds_collisions(
+     entries: &HashMap<String, String>,
+     overlay: &[(&'static str, String)],
+@@ -1052,7 +1142,7 @@ fn keybinds_collisions(
+             .map(normalize_rebind_vk)
+             .collect()
+     };
+-    let mut ini: Vec<(&'static str, Vec<u8>)> = CONTROLS
++    let ini: Vec<(&'static str, Vec<u8>)> = CONTROLS
+         .iter()
+         .filter(|m| !seat_only(m.key))
+         .map(|m| {
+@@ -1068,11 +1158,6 @@ fn keybinds_collisions(
+             (m.key, held)
+         })
+         .collect();
+-    for name in UNLISTED_BINDINGS {
+-        if let Some(v) = entries.get(name) {
+-            ini.push((name, keys(v)));
+-        }
+-    }
+     let overlay: Vec<(&'static str, Vec<u8>)> = overlay.iter().map(|(e, v)| (*e, keys(v))).collect();
+     keybinds::collisions(&ini, &overlay)
+ }
+@@ -1854,15 +1939,9 @@ fn binding_key_names() -> Vec<&'static str> {
+         names.push(m.key);
+         names.extend(m.aliases.iter().copied());
+     }
+-    names.extend(UNLISTED_BINDINGS);
+     names
+ }
+ 
+-/// The `controls.ini` keys that bind a key but have no F10 row.
+-const UNLISTED_BINDINGS: [&str; 9] = [
+-    "melee", "confirm", "cancel", "pause", "map", "look_up", "look_down", "look_left", "look_right",
+-];
+-
+ /// `text` without the lines that set any of `names` (comments and the rest stay).
+ fn remove_ini_keys(text: &str, names: &[&str]) -> String {
+     let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+@@ -4175,6 +4254,54 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn the_keys_that_were_fixed_have_f10_rows() {
++        for (key, default) in [
++            ("melee", "none"),
++            ("confirm", "Enter"),
++            ("cancel", "Backspace"),
++            ("pause", "P"),
++            ("map", "M"),
++            ("look_up", "I"),
++            ("look_down", "K"),
++            ("look_left", "J"),
++            ("look_right", "L"),
++            ("dpad_up_alt", "1"),
++            ("dpad_down_alt", "2"),
++            ("dpad_left_alt", "3"),
++            ("dpad_right_alt", "4"),
++        ] {
++            let row = CONTROLS.iter().find(|m| m.key == key);
++            assert_eq!(row.map(|m| m.default_text), Some(default), "{key}");
++        }
++    }
++
++    #[test]
++    fn every_default_f10_shows_is_the_one_an_empty_file_plays() {
++        let shown: HashMap<String, String> =
++            CONTROLS.iter().map(|m| (m.key.to_owned(), m.default_text.to_owned())).collect();
++        assert_eq!(build_bindings(&shown), build_bindings(&HashMap::new()));
++    }
++
++    #[test]
++    fn the_dpad_digits_follow_their_rows() {
++        let b = build_bindings(&parse_ini_text("dpad_up_alt = 7\ndpad_down_alt = none\n"));
++        assert!(b.buttons.contains(&(b'7', UP)) && !b.buttons.contains(&(b'1', UP)));
++        assert!(!b.buttons.contains(&(b'2', DOWN)));
++        assert!(b.buttons.contains(&(b'3', LEFT)) && b.buttons.contains(&(b'4', RIGHT)));
++    }
++
++    #[test]
++    fn a_key_the_file_brings_is_told_against_the_keys_that_were_fixed() {
++        let (conf, _) = larp_core::keybinds::Conf::load("A = K\nB = 1\n");
++        let overlay = keybinds::overlay_entries(&conf, |_| 0);
++        let clash = |key, to, also| keybinds::Collision { key, to, also };
++        assert_eq!(
++            keybinds_collisions(&default_controls(), &overlay),
++            [clash(b'K', "sprint", "look_down"), clash(b'1', "reload", "dpad_up_alt")],
++        );
++    }
++
+     #[test]
+     fn upsert_ini_key_preserves_comments_and_deduplicates_aliases() {
+         let raw = "# User comment\n[Controls]\na = Shift\nsensitivity = 1.5\njump = Space\n";
+diff --git a/docs/controls-and-input.md b/docs/controls-and-input.md
+index f94b876..8b939f0 100644
+--- a/docs/controls-and-input.md
++++ b/docs/controls-and-input.md
+@@ -67,6 +67,8 @@ Classic PC uses **Mouse4** for left-stick puzzles. Both drag bindings are editab
+ 1. Copy [`docs/controls.example.ini`](controls.example.ini) into your main **`Larp\`** folder and rename it to **`controls.ini`** (next to `options.ini`).
+ 2. Edit any key or sensitivity value and restart the game.
+ 
++The second keys that used to be fixed are rows of `F10` → Controls too, and `controls.ini` names: `confirm` (Enter), `cancel` (Backspace), `pause` (P), `map` (M), `melee` (none), the right stick on `look_up`, `look_down`, `look_left`, `look_right` (I, K, J, L) and the d-pad on `dpad_up_alt`, `dpad_down_alt`, `dpad_left_alt`, `dpad_right_alt` (1 to 4).
++
+ ### Binding by action (`keybinds.conf`)
+ `keybinds.conf` binds keys to gamepad actions (`A`, `LB`, `LT`, `LeftStickUp`…) instead of `controls.ini` names. It is read on top of `controls.ini`: an action the file names takes the keys of its line, and every other action keeps its `controls.ini` keys. The file is optional.
+ 

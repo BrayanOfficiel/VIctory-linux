@@ -2,3 +2,5 @@
 * text=auto eol=lf
 *.cmd text eol=crlf
 *.ps1 text eol=crlf
+# Patches for a base with CRLF sources keep their bytes.
+scripts/bases/larp/*.patch -text

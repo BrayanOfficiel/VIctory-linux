@@ -1,0 +1,1595 @@
+diff --git a/crates/larp-core/src/keybinds.rs b/crates/larp-core/src/keybinds.rs
+new file mode 100644
+index 0000000..eb167a7
+--- /dev/null
++++ b/crates/larp-core/src/keybinds.rs
+@@ -0,0 +1,663 @@
++//! Ported from VIctory-linux (keybinds.conf by dapsvi, commit 73c9de1), GPL-3.0-or-later; adapted to larp, 2026-12-08.
++
++use crate::pad::PadControl;
++
++/// The print layout `keybinds.conf`'s `Layout =` names its keys in.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub enum Layout {
++    /// A letter names the key at the US place of that letter, the pad's
++    /// own tables' way.
++    #[default]
++    Us,
++    /// A letter names the key MARKED with it: the marked-Z key forward on
++    /// an AZERTY board. The two spellings part ways at four letters.
++    Azerty,
++}
++
++/// One trigger's smoothing numbers (`LTsmoothing`, `RTsmoothing`): the chase
++/// seconds of a tapped key's rise and fall, and the snap percent clamped off
++/// both ends. Zeros read the raw key.
++#[derive(Clone, Copy, Debug, Default, PartialEq)]
++pub struct Smoothing {
++    pub rise: f32,
++    pub fall: f32,
++    pub snap: f32,
++}
++
++impl Smoothing {
++    /// The shipped defaults: a quarter second of chase up, two fifths down,
++    /// five percent clamped off each end.
++    pub const ON: Self = Self {
++        rise: 0.25,
++        fall: 0.4,
++        snap: 0.05,
++    };
++
++    #[must_use]
++    pub fn off(&self) -> bool {
++        self.rise <= 0.0 && self.fall <= 0.0
++    }
++}
++
++/// What one `keybinds.conf` says.
++#[derive(Clone, Debug, Default, PartialEq)]
++pub struct Conf {
++    pub binds: Vec<(PadControl, Vec<u8>)>,
++    pub layout: Layout,
++    pub mouse_aim: Option<bool>,
++    pub mouse_sensitivity: Option<f32>,
++    pub mouse_smoothing_ms: f32,
++    pub left_smooth: Smoothing,
++    pub right_smooth: Smoothing,
++}
++
++impl Conf {
++    /// Reads the text: one `Action = Key, ...` per line, `#` starts a
++    /// comment, several keys may share an action, one key may serve several
++    /// of them, and an empty value unbinds. A line overrides its action, the
++    /// last word holding. An unknown name warns and leaves the action's word
++    /// as it was.
++    #[must_use]
++    pub fn load(text: &str) -> (Self, Vec<String>) {
++        let mut c = Self::default();
++        let mut warns = Vec::new();
++        // The layout is read first, wherever its line sits: a file may say
++        // `Layout = azerty` at the end and still name keys by their marks.
++        for (at, line) in text.lines().enumerate() {
++            let line = line.split('#').next().unwrap_or("").trim();
++            let Some((action, keys)) = line.split_once('=') else {
++                continue;
++            };
++            if !action.trim().eq_ignore_ascii_case("layout") {
++                continue;
++            }
++            match keys.trim().to_ascii_lowercase().as_str() {
++                "" | "us" | "qwerty" | "en" => c.layout = Layout::Us,
++                "azerty" | "fr" | "be" => c.layout = Layout::Azerty,
++                _ => warns.push(format!("line {}: not a known layout", at + 1)),
++            }
++        }
++        for (at, line) in text.lines().enumerate() {
++            let line = line.split('#').next().unwrap_or("").trim();
++            if line.is_empty() {
++                continue;
++            }
++            let Some((action, keys)) = line.split_once('=') else {
++                warns.push(format!("line {}: not an assignment", at + 1));
++                continue;
++            };
++            let word = action.trim().to_ascii_lowercase();
++            match word.as_str() {
++                "mouse" | "mouseaim" => {
++                    match keys.trim().to_ascii_lowercase().as_str() {
++                        "" | "off" | "false" | "0" | "no" => c.mouse_aim = Some(false),
++                        "on" | "true" | "1" | "yes" => c.mouse_aim = Some(true),
++                        _ => warns.push(format!("line {}: not on or off", at + 1)),
++                    }
++                    continue;
++                }
++                "mousesensitivity" => {
++                    match keys.trim().parse::<f32>() {
++                        Ok(v) if (0.01..=2.0).contains(&v) => c.mouse_sensitivity = Some(v),
++                        Ok(v) => warns.push(format!("line {}: {v} out of 0.01 to 2", at + 1)),
++                        Err(_) => warns.push(format!("line {}: not a number", at + 1)),
++                    }
++                    continue;
++                }
++                "mousesmoothing" => {
++                    match keys.trim().parse::<f32>() {
++                        Ok(v) if (0.0..=1000.0).contains(&v) => c.mouse_smoothing_ms = v,
++                        Ok(v) => warns.push(format!("line {}: {v} out of 0 to 1000 ms", at + 1)),
++                        Err(_) => warns.push(format!("line {}: not a number", at + 1)),
++                    }
++                    continue;
++                }
++                "layout" => continue, // read before the loop
++                "ltsmoothing" | "rtsmoothing" => {
++                    let slot = if word == "ltsmoothing" {
++                        &mut c.left_smooth
++                    } else {
++                        &mut c.right_smooth
++                    };
++                    match parse_smoothing(keys.trim()) {
++                        Ok(sm) => *slot = sm,
++                        Err(what) => warns.push(format!("line {}: {what}", at + 1)),
++                    }
++                    continue;
++                }
++                _ => {}
++            }
++            let Some(control) = conf_action(action.trim()) else {
++                warns.push(format!("line {}: unknown action {}", at + 1, action.trim()));
++                continue;
++            };
++            let mut bound: Vec<u8> = Vec::new();
++            let mut nonsense = false;
++            for name in keys
++                .split([' ', ','])
++                .map(str::trim)
++                .filter(|k| !k.is_empty())
++            {
++                match key_vk(name) {
++                    Some(vk) => {
++                        let vk = match c.layout {
++                            Layout::Azerty if vk.is_ascii_alphabetic() => azerty_place(vk),
++                            _ => vk,
++                        };
++                        if !bound.contains(&vk) {
++                            bound.push(vk);
++                        }
++                    }
++                    None => {
++                        nonsense = true;
++                        warns.push(format!("line {}: unknown key {name}", at + 1));
++                    }
++                }
++            }
++            if nonsense && bound.is_empty() {
++                continue; // every key was nonsense; the action keeps its word
++            }
++            c.binds.retain(|(named, _)| *named != control);
++            c.binds.push((control, bound));
++        }
++        (c, warns)
++    }
++}
++
++/// The US place of the marked letter `letter` on an AZERTY board. Its own
++/// inverse: marked A sits where US prints Q, and the other way.
++#[must_use]
++pub fn azerty_place(letter: u8) -> u8 {
++    match letter {
++        b'A' => b'Q',
++        b'Q' => b'A',
++        b'W' => b'Z',
++        b'Z' => b'W',
++        other => other,
++    }
++}
++
++const LETTER_SCANS: [(u8, u32); 26] = [
++    (b'Q', 0x10),
++    (b'W', 0x11),
++    (b'E', 0x12),
++    (b'R', 0x13),
++    (b'T', 0x14),
++    (b'Y', 0x15),
++    (b'U', 0x16),
++    (b'I', 0x17),
++    (b'O', 0x18),
++    (b'P', 0x19),
++    (b'A', 0x1E),
++    (b'S', 0x1F),
++    (b'D', 0x20),
++    (b'F', 0x21),
++    (b'G', 0x22),
++    (b'H', 0x23),
++    (b'J', 0x24),
++    (b'K', 0x25),
++    (b'L', 0x26),
++    (b'Z', 0x2C),
++    (b'X', 0x2D),
++    (b'C', 0x2E),
++    (b'V', 0x2F),
++    (b'B', 0x30),
++    (b'N', 0x31),
++    (b'M', 0x32),
++];
++
++/// The virtual key the active layout puts at the US place of `letter`.
++#[must_use]
++pub fn vk_at_place(letter: u8, scan_to_vk: impl Fn(u32) -> u32) -> u8 {
++    let Some(&(_, scan)) = LETTER_SCANS.iter().find(|(l, _)| *l == letter) else {
++        return letter;
++    };
++    match u8::try_from(scan_to_vk(scan)) {
++        Ok(0) | Err(_) => letter,
++        Ok(vk) => vk,
++    }
++}
++
++/// The key a conf line names, case apart: a letter or digit by where it sits,
++/// the named keys the example lists (`Shift`, `Ctrl`, `Alt` and their `L`/`R`
++/// prefixes), `F1` to `F12`, a `0x` virtual key, and a mouse button as its own
++/// Windows virtual key 0x01 to 0x06. `None` for a name nothing answers to.
++#[must_use]
++pub fn key_vk(name: &str) -> Option<u8> {
++    let lower = name.trim().to_ascii_lowercase();
++    if lower.len() == 1 && lower.as_bytes()[0].is_ascii_alphanumeric() {
++        return Some(lower.as_bytes()[0].to_ascii_uppercase());
++    }
++    if let Some(rest) = lower.strip_prefix('f')
++        && let Ok(n) = rest.parse::<u8>()
++        && (1..=12).contains(&n)
++    {
++        return Some(0x70 + n - 1);
++    }
++    if let Some(hex) = lower.strip_prefix("0x")
++        && let Ok(v) = u8::from_str_radix(hex, 16)
++        && v > 0
++    {
++        return Some(v);
++    }
++    Some(match lower.as_str() {
++        "enter" | "return" => 0x0D,
++        "esc" | "escape" => 0x1B,
++        "tab" => 0x09,
++        "backspace" | "back" => 0x08,
++        "space" => 0x20,
++        "up" => 0x26,
++        "down" => 0x28,
++        "left" => 0x25,
++        "right" => 0x27,
++        "shift" => 0x10,
++        "lshift" => 0xA0,
++        "rshift" => 0xA1,
++        "ctrl" => 0x11,
++        "lctrl" => 0xA2,
++        "rctrl" => 0xA3,
++        "alt" => 0x12,
++        "lalt" => 0xA4,
++        "ralt" => 0xA5,
++        "capslock" => 0x14,
++        "home" => 0x24,
++        "end" => 0x23,
++        "pageup" | "pgup" => 0x21,
++        "pagedown" | "pgdn" => 0x22,
++        "insert" => 0x2D,
++        "delete" | "del" => 0x2E,
++        "menu" => 0x5D,
++        "mouseleft" | "mbutton1" | "mouse1" | "mb1" => 0x01,
++        "mouseright" | "mbutton2" | "mouse2" | "mb2" => 0x02,
++        "mousemiddle" | "mbutton3" | "mouse3" | "mb3" => 0x04,
++        "mousebutton4" | "mouseback" | "mbutton4" | "mb4" => 0x05,
++        "mousebutton5" | "mouseforward" | "mbutton5" | "mb5" => 0x06,
++        _ => return None,
++    })
++}
++
++/// The control a conf action names: the sixteen buttons under their own and
++/// their long names, the two triggers, the eight stick directions.
++fn conf_action(name: &str) -> Option<PadControl> {
++    use PadControl as C;
++    Some(match name.to_ascii_lowercase().trim() {
++        "a" => C::A,
++        "b" => C::B,
++        "x" => C::X,
++        "y" => C::Y,
++        "lb" | "leftshoulder" | "leftbumper" => C::LeftShoulder,
++        "rb" | "rightshoulder" | "rightbumper" => C::RightShoulder,
++        "ls" | "leftstick" | "leftstickclick" => C::LeftStick,
++        "rs" | "rightstick" | "rightstickclick" => C::RightStick,
++        "start" | "menu" => C::Menu,
++        "view" | "back" | "select" => C::View,
++        "up" | "dpadup" => C::Up,
++        "down" | "dpaddown" => C::Down,
++        "left" | "dpadleft" => C::Left,
++        "right" | "dpadright" => C::Right,
++        "lt" | "lefttrigger" => C::LeftTrigger,
++        "rt" | "righttrigger" => C::RightTrigger,
++        "leftstickup" => C::LeftStickUp,
++        "leftstickdown" => C::LeftStickDown,
++        "leftstickleft" => C::LeftStickLeft,
++        "leftstickright" => C::LeftStickRight,
++        "rightstickup" => C::RightStickUp,
++        "rightstickdown" => C::RightStickDown,
++        "rightstickleft" => C::RightStickLeft,
++        "rightstickright" => C::RightStickRight,
++        _ => return None,
++    })
++}
++
++/// `Smoothing` from a conf value: `off` or empty for the raw key, `on` for
++/// the shipped defaults, or three numbers: rise and fall in milliseconds and
++/// snap as the percent clamped off both ends.
++fn parse_smoothing(value: &str) -> Result<Smoothing, &'static str> {
++    let words: Vec<&str> = value.split([' ', ',']).filter(|w| !w.is_empty()).collect();
++    let ms = |w: &str| w.parse::<f32>().ok().filter(|v| (0.0..=5000.0).contains(v));
++    let pct = |w: &str| w.parse::<f32>().ok().filter(|v| (0.0..=100.0).contains(v));
++    match words.as_slice() {
++        [] | ["off"] => Ok(Smoothing::default()),
++        ["on"] => Ok(Smoothing::ON),
++        [r, f, s] => match (ms(r), ms(f), pct(s)) {
++            (Some(r), Some(f), Some(s)) => Ok(Smoothing {
++                rise: r / 1000.0,
++                fall: f / 1000.0,
++                snap: s / 100.0,
++            }),
++            _ => Err("want rise and fall in ms and snap in percent, or on or off"),
++        },
++        _ => Err("want off, on, or rise fall snap"),
++    }
++}
++
++/// One trigger's running smoothed value, stepped from the poll thread.
++#[derive(Debug, Default)]
++pub struct Smoother {
++    value: f32,
++    last: u64,
++    primed: bool,
++}
++
++impl Smoother {
++    /// Chases the key: up with `rise` while lit, completing to full past the
++    /// top clamp, down with `fall` on release, floored to zero at the bottom
++    /// clamp. `now` is microseconds; a zero rise or fall reads the raw key
++    /// for that edge.
++    pub fn step(&mut self, lit: bool, now: u64, sm: &Smoothing) -> f32 {
++        let dt = if self.primed {
++            now.saturating_sub(self.last).min(200_000)
++        } else {
++            0
++        };
++        self.last = now;
++        self.primed = true;
++        self.value = if lit {
++            if sm.rise <= 0.0 {
++                1.0
++            } else {
++                let k = 1.0 - (-(dt as f32 / 1.0e6 / sm.rise)).exp();
++                let v = self.value + (1.0 - self.value) * k;
++                if sm.snap > 0.0 && v >= 1.0 - sm.snap {
++                    1.0
++                } else {
++                    v
++                }
++            }
++        } else if sm.fall <= 0.0 {
++            0.0
++        } else {
++            let k = 1.0 - (-(dt as f32 / 1.0e6 / sm.fall)).exp();
++            let v = self.value - self.value * k;
++            if v <= sm.snap.max(0.5 / 255.0) {
++                0.0
++            } else {
++                v
++            }
++        };
++        self.value
++    }
++}
++
++/// Mouse motion's trail, `MouseSmoothing`'s half: delivered counts chase
++/// the raw ones at the file's milliseconds, what is left over rides to the
++/// next call so the motion is spread across frames and never lost.
++#[derive(Debug, Default)]
++pub struct Drain {
++    rest_x: f32,
++    rest_y: f32,
++    last: u64,
++    primed: bool,
++}
++
++impl Drain {
++    /// `now` microseconds; `tau` the chase in ms.
++    pub fn step(&mut self, dx: f32, dy: f32, now: u64, tau: f32) -> (f32, f32) {
++        let dt = if self.primed {
++            now.saturating_sub(self.last).min(200_000)
++        } else {
++            0
++        };
++        self.last = now;
++        self.primed = true;
++        self.rest_x += dx;
++        self.rest_y += dy;
++        if tau <= 0.0 {
++            let (x, y) = (self.rest_x.round(), self.rest_y.round());
++            self.rest_x -= x;
++            self.rest_y -= y;
++            return (x, y);
++        }
++        if dt == 0 {
++            return (0.0, 0.0); // the first call, or two readers in one instant
++        }
++        let k = 1.0 - (-(dt as f32 / 1000.0 / tau)).exp();
++        // The chase delivers whole counts; a remainder too small for one is
++        // flushed, so the trail ends and nothing is hoarded.
++        let chase = |rest: f32| -> f32 {
++            let d = rest * k;
++            if d.abs() < 1.0 {
++                rest.round()
++            } else {
++                d.round()
++            }
++        };
++        let out_x = chase(self.rest_x);
++        let out_y = chase(self.rest_y);
++        self.rest_x -= out_x;
++        self.rest_y -= out_y;
++        (out_x, out_y)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::{Conf, Drain, Layout, Smoother, Smoothing, key_vk, parse_smoothing, vk_at_place};
++    use crate::pad::PadControl;
++
++    fn keys(c: &Conf, control: PadControl) -> Option<Vec<u8>> {
++        c.binds
++            .iter()
++            .find(|(named, _)| *named == control)
++            .map(|(_, k)| k.clone())
++    }
++
++    #[test]
++    fn generic_modifiers_bind_both_hands() {
++        let (c, w) = Conf::load("LeftStickRight = Shift\nRightStickLeft = RCtrl\n");
++        assert!(w.is_empty(), "{w:?}");
++        assert_eq!(
++            keys(&c, PadControl::LeftStickRight),
++            Some(vec![0x10]),
++            "a bare Shift stays generic"
++        );
++        assert_eq!(
++            keys(&c, PadControl::RightStickLeft),
++            Some(vec![0xA3]),
++            "and RCtrl the right one only"
++        );
++    }
++
++    #[test]
++    fn the_conf_can_name_keys_by_their_azerty_marks() {
++        let (c, w) = Conf::load("Layout = azerty\nLeftStickUp = Z\nLeftStickLeft = A\n");
++        assert!(w.is_empty(), "{w:?}");
++        assert_eq!(
++            keys(&c, PadControl::LeftStickUp),
++            Some(vec![b'W']),
++            "marked Z sits at the US W place"
++        );
++        assert_eq!(
++            keys(&c, PadControl::LeftStickLeft),
++            Some(vec![b'Q']),
++            "marked A sits at the US Q place"
++        );
++    }
++
++    #[test]
++    fn mouse_smoothing_spreads_without_losing() {
++        let (c, w) = Conf::load("MouseSmoothing = 40\n");
++        assert!(w.is_empty() && c.mouse_smoothing_ms == 40.0);
++        let mut d = Drain::default();
++        let mut total = 0.0f32;
++        for i in 0..30 {
++            let (dx, _) = d.step(if i == 0 { 100.0 } else { 0.0 }, 0.0, i * 16_000, 40.0);
++            total += dx;
++        }
++        assert!((total - 100.0).abs() < 1.0, "all of it arrives: {total}");
++    }
++
++    #[test]
++    fn mouse_motion_passes_whole_without_smoothing() {
++        let mut d = Drain::default();
++        assert_eq!(d.step(7.0, -3.0, 0, 0.0), (7.0, -3.0));
++    }
++
++    #[test]
++    fn the_last_line_of_an_action_wins() {
++        let (c, w) = Conf::load("A = Space\n# a comment\nA = Enter, E  # trailing\n");
++        assert!(w.is_empty(), "{w:?}");
++        assert_eq!(keys(&c, PadControl::A), Some(vec![0x0D, b'E']));
++        assert_eq!(c.binds.len(), 1);
++    }
++
++    #[test]
++    fn an_empty_value_unbinds() {
++        let (c, w) = Conf::load("LB =\n");
++        assert!(w.is_empty(), "{w:?}");
++        assert_eq!(keys(&c, PadControl::LeftShoulder), Some(vec![]));
++    }
++
++    #[test]
++    fn unknown_names_only_warn() {
++        let (c, w) = Conf::load("Jump = Space\nB = Nonsense\nY = F, Nonsense\nnot a line\n");
++        assert_eq!(w.len(), 4, "{w:?}");
++        assert_eq!(
++            keys(&c, PadControl::B),
++            None,
++            "every key nonsense: the action keeps its word"
++        );
++        assert_eq!(keys(&c, PadControl::Y), Some(vec![b'F']));
++    }
++
++    #[test]
++    fn the_layout_counts_wherever_its_line_sits() {
++        let (c, w) = Conf::load("LeftStickUp = Z\nLayout = AZERTY\n");
++        assert!(w.is_empty(), "{w:?}");
++        assert_eq!(c.layout, Layout::Azerty);
++        assert_eq!(keys(&c, PadControl::LeftStickUp), Some(vec![b'W']));
++    }
++
++    #[test]
++    fn menu_is_the_application_key_not_alt() {
++        assert_eq!(key_vk("Menu"), Some(0x5D));
++        assert_eq!(key_vk("alt"), Some(0x12));
++    }
++
++    #[test]
++    fn mouse_buttons_are_their_own_virtual_keys() {
++        let names = [
++            "MouseLeft",
++            "MouseRight",
++            "MouseMiddle",
++            "MouseButton4",
++            "MouseButton5",
++        ];
++        let vks: Vec<Option<u8>> = names.iter().map(|n| key_vk(n)).collect();
++        assert_eq!(
++            vks,
++            [Some(0x01), Some(0x02), Some(0x04), Some(0x05), Some(0x06)]
++        );
++        assert_eq!(key_vk("mb4"), Some(0x05));
++    }
++
++    #[test]
++    fn other_key_names() {
++        assert_eq!(key_vk("f12"), Some(0x7B));
++        assert_eq!(key_vk("F13"), None);
++        assert_eq!(key_vk("0xBA"), Some(0xBA));
++        assert_eq!(key_vk("7"), Some(b'7'));
++        assert_eq!(key_vk("q"), Some(b'Q'));
++    }
++
++    #[test]
++    fn mouse_options_are_read() {
++        let (c, w) = Conf::load("Mouse = off\nMouseSensitivity = 0.5\nMouseSensitivity = 9\n");
++        assert_eq!(w.len(), 1, "{w:?}");
++        assert_eq!(c.mouse_aim, Some(false));
++        assert_eq!(c.mouse_sensitivity, Some(0.5));
++    }
++
++    #[test]
++    fn trigger_smoothing_values() {
++        assert_eq!(parse_smoothing(""), Ok(Smoothing::default()));
++        assert_eq!(parse_smoothing("off"), Ok(Smoothing::default()));
++        assert_eq!(parse_smoothing("on"), Ok(Smoothing::ON));
++        assert_eq!(
++            parse_smoothing("100, 200 10"),
++            Ok(Smoothing {
++                rise: 0.1,
++                fall: 0.2,
++                snap: 0.1
++            })
++        );
++        assert!(parse_smoothing("100 200 101").is_err());
++        assert!(parse_smoothing("6000 200 5").is_err());
++        assert!(parse_smoothing("100 200").is_err());
++        let (c, w) = Conf::load("LTsmoothing = on\nRTsmoothing = 1 2\n");
++        assert_eq!(w.len(), 1, "{w:?}");
++        assert_eq!(
++            (c.left_smooth, c.right_smooth),
++            (Smoothing::ON, Smoothing::default())
++        );
++    }
++
++    #[test]
++    fn a_smoothed_trigger_rises_snaps_and_falls() {
++        let sm = Smoothing::ON;
++        let mut s = Smoother::default();
++        assert_eq!(s.step(true, 0, &sm), 0.0, "no time has passed yet");
++        let early = s.step(true, 50_000, &sm);
++        assert!(early > 0.0 && early < 0.5, "{early}");
++        let mut v = early;
++        for t in 2..20 {
++            v = s.step(true, t * 50_000, &sm);
++        }
++        assert_eq!(v, 1.0, "the top clamp completes the pull");
++        let falling = s.step(false, 20 * 50_000, &sm);
++        assert!(falling > 0.5 && falling < 1.0, "{falling}");
++        for t in 21..60 {
++            v = s.step(false, t * 50_000, &sm);
++        }
++        assert_eq!(v, 0.0, "the bottom clamp floors the release");
++    }
++
++    #[test]
++    fn a_trigger_without_smoothing_reads_the_raw_key() {
++        let sm = Smoothing::default();
++        assert!(sm.off());
++        let mut s = Smoother::default();
++        assert_eq!(s.step(true, 0, &sm), 1.0);
++        assert_eq!(s.step(false, 1, &sm), 0.0);
++    }
++
++    #[test]
++    fn the_shipped_example_reads_without_warnings() {
++        let (c, w) = Conf::load(include_str!("../../../docs/keybinds.example.conf"));
++        assert!(w.is_empty(), "{w:?}");
++        assert_eq!(c.binds.len(), PadControl::ALL.len());
++        assert_eq!((c.mouse_aim, c.mouse_sensitivity), (None, None));
++    }
++
++    #[test]
++    fn a_place_reads_as_the_layouts_key() {
++        let us = |scan: u32| match scan {
++            0x11 => u32::from(b'W'),
++            0x2C => u32::from(b'Z'),
++            0x32 => u32::from(b'M'),
++            _ => 0,
++        };
++        let azerty = |scan: u32| match scan {
++            0x10 => u32::from(b'A'),
++            0x11 => u32::from(b'Z'),
++            0x1E => u32::from(b'Q'),
++            0x2C => u32::from(b'W'),
++            0x32 => 0xBC,
++            _ => 0,
++        };
++        assert_eq!(vk_at_place(b'W', us), b'W');
++        assert_eq!(vk_at_place(b'W', azerty), b'Z');
++        assert_eq!(vk_at_place(b'Q', azerty), b'A');
++        assert_eq!(
++            vk_at_place(b'M', azerty),
++            0xBC,
++            "the US M place holds a comma"
++        );
++        assert_eq!(
++            vk_at_place(b'E', azerty),
++            b'E',
++            "a place the layout leaves blank keeps the letter"
++        );
++        assert_eq!(vk_at_place(0x20, azerty), 0x20, "not a letter");
++    }
++}
+diff --git a/crates/larp-core/src/lib.rs b/crates/larp-core/src/lib.rs
+index 3d71ac7..4685988 100644
+--- a/crates/larp-core/src/lib.rs
++++ b/crates/larp-core/src/lib.rs
+@@ -7,6 +7,7 @@
+ 
+ pub mod config;
+ pub mod i18n;
++pub mod keybinds;
+ pub mod logging;
+ pub mod pad;
+ pub mod policy;
+diff --git a/crates/larp-hle/src/modules/gameinput.rs b/crates/larp-hle/src/modules/gameinput.rs
+index 4f1441a..c644148 100644
+--- a/crates/larp-hle/src/modules/gameinput.rs
++++ b/crates/larp-hle/src/modules/gameinput.rs
+@@ -28,6 +28,7 @@ use crate::{HleExport, HleModule};
+ 
+ pub mod mouse;
+ mod haptics;
++mod keybinds;
+ mod taps;
+ mod playstation;
+ mod ps5_trigger;
+diff --git a/crates/larp-hle/src/modules/gameinput/keybinds.rs b/crates/larp-hle/src/modules/gameinput/keybinds.rs
+new file mode 100644
+index 0000000..3fd5b3c
+--- /dev/null
++++ b/crates/larp-hle/src/modules/gameinput/keybinds.rs
+@@ -0,0 +1,263 @@
++//! Ported from VIctory-linux (keybinds.conf by dapsvi, commit 73c9de1), GPL-3.0-or-later; adapted to larp, 2026-12-08.
++
++use std::path::{Path, PathBuf};
++use std::time::SystemTime;
++
++use larp_core::keybinds::{Conf, vk_at_place};
++use larp_core::pad::PadControl;
++
++use super::mouse::{larp_folder, vk_name};
++
++pub(super) struct Overlay {
++    pub(super) path: PathBuf,
++    pub(super) entries: Vec<(&'static str, String)>,
++    pub(super) conf: Conf,
++}
++
++fn target(control: PadControl) -> (&'static str, &'static [&'static str]) {
++    use PadControl as C;
++    match control {
++        C::A => ("sprint", &["confirm"]),
++        C::B => ("reload", &["cancel"]),
++        C::X => ("jump", &["melee"]),
++        C::Y => ("enter_vehicle", &[]),
++        C::LeftShoulder => ("weapon_wheel", &[]),
++        C::RightShoulder => ("cover", &[]),
++        C::LeftStick => ("crouch", &[]),
++        C::RightStick => ("look_behind", &[]),
++        C::Menu => ("menu", &["pause", "map"]),
++        C::View => ("view", &[]),
++        C::Up => ("dpad_up", &[]),
++        C::Down => ("dpad_down", &[]),
++        C::Left => ("dpad_left", &[]),
++        C::Right => ("dpad_right", &[]),
++        C::LeftTrigger => ("aim_key", &[]),
++        C::RightTrigger => ("shoot_key", &[]),
++        C::LeftStickUp => ("move_up", &[]),
++        C::LeftStickDown => ("move_down", &[]),
++        C::LeftStickLeft => ("move_left", &[]),
++        C::LeftStickRight => ("move_right", &[]),
++        C::RightStickUp => ("look_up", &[]),
++        C::RightStickDown => ("look_down", &[]),
++        C::RightStickLeft => ("look_left", &[]),
++        C::RightStickRight => ("look_right", &[]),
++    }
++}
++
++pub(super) fn overlay_entries(
++    conf: &Conf,
++    scan_to_vk: impl Fn(u32) -> u32,
++) -> Vec<(&'static str, String)> {
++    let mut out = Vec::new();
++    for (control, vks) in &conf.binds {
++        let (key, also) = target(*control);
++        let names: Vec<String> = vks
++            .iter()
++            .map(|&vk| vk_name(vk_at_place(vk, &scan_to_vk)))
++            .collect();
++        out.push((
++            key,
++            if names.is_empty() {
++                "none".to_owned()
++            } else {
++                names.join(", ")
++            },
++        ));
++        out.extend(also.iter().map(|&k| (k, "none".to_owned())));
++    }
++    out
++}
++
++pub(super) fn notes(conf: &Conf) -> Vec<String> {
++    const OWN_KEYS: [u8; 6] = [0x79, 0x78, 0x74, 0x77, 0xDB, 0xDD];
++    let mut out = Vec::new();
++    if conf.mouse_aim.is_some() {
++        out.push(
++            "Mouse is ignored: the mouse settings stay those of F10 and the environment".to_owned(),
++        );
++    }
++    if conf.mouse_sensitivity.is_some() {
++        out.push("MouseSensitivity is ignored: F10 -> Controls keeps the sensitivity".to_owned());
++    }
++    for (control, vks) in &conf.binds {
++        if matches!(control, PadControl::LeftTrigger | PadControl::RightTrigger) && vks.len() > 1 {
++            out.push(format!(
++                "{control:?}: only the first key, {}, is read",
++                vk_name(vks[0])
++            ));
++        }
++        for &vk in vks.iter().filter(|vk| OWN_KEYS.contains(vk)) {
++            out.push(format!(
++                "{control:?}: {} is also one of larp's own keys",
++                vk_name(vk)
++            ));
++        }
++    }
++    out
++}
++
++#[cfg(windows)]
++fn host_scan_to_vk(scan: u32) -> u32 {
++    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VSC_TO_VK, MapVirtualKeyW};
++    unsafe { MapVirtualKeyW(scan, MAPVK_VSC_TO_VK) }
++}
++
++#[cfg(not(windows))]
++fn host_scan_to_vk(_: u32) -> u32 {
++    0
++}
++
++/// The conf path: `LARP_KEYBINDS` first, else a `keybinds.conf` in the larp
++/// folder, else nothing, and `controls.ini` stands.
++pub(super) fn resolve_path() -> Option<PathBuf> {
++    if let Some(explicit) = std::env::var_os("LARP_KEYBINDS").filter(|v| !v.is_empty()) {
++        let path = PathBuf::from(explicit);
++        if !path.is_file() {
++            tracing::warn!(file = %path.display(), "LARP_KEYBINDS points at no file; controls.ini stands");
++        }
++        return Some(path);
++    }
++    let beside = larp_folder()?.join("keybinds.conf");
++    beside.is_file().then_some(beside)
++}
++
++/// The file and the date it was last read at; a file that no longer reads
++/// keeps the word it had.
++pub(super) struct Watch {
++    path: Option<PathBuf>,
++    mtime: Option<SystemTime>,
++}
++
++impl Watch {
++    pub(super) fn new(path: Option<PathBuf>) -> Self {
++        Self { path, mtime: None }
++    }
++
++    pub(super) fn poll(&mut self) -> Option<Overlay> {
++        if self.path.is_none() {
++            self.path = resolve_path();
++        }
++        let path = self.path.clone()?;
++        let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok()?;
++        if self.mtime.replace(mtime) == Some(mtime) {
++            return None;
++        }
++        let Ok(text) = std::fs::read_to_string(&path) else {
++            tracing::warn!(file = %path.display(), "keybinds unreadable, keeping the mapping");
++            return None;
++        };
++        Some(load(&path, &text))
++    }
++}
++
++fn load(path: &Path, text: &str) -> Overlay {
++    let (conf, warns) = Conf::load(text);
++    for w in warns.iter().chain(&notes(&conf)) {
++        tracing::warn!(file = %path.display(), "keybinds: {w}");
++    }
++    let entries = overlay_entries(&conf, host_scan_to_vk);
++    tracing::info!(file = %path.display(), actions = conf.binds.len(), "keybinds loaded");
++    Overlay {
++        path: path.to_owned(),
++        entries,
++        conf,
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use std::time::{Duration, SystemTime};
++
++    use larp_core::keybinds::Conf;
++
++    use super::{Watch, notes, overlay_entries};
++
++    fn azerty(scan: u32) -> u32 {
++        match scan {
++            0x10 => u32::from(b'A'),
++            0x11 => u32::from(b'Z'),
++            0x1E => u32::from(b'Q'),
++            0x2C => u32::from(b'W'),
++            _ => 0,
++        }
++    }
++
++    fn value<'a>(entries: &'a [(&'static str, String)], key: &str) -> Option<&'a str> {
++        entries
++            .iter()
++            .rev()
++            .find(|(k, _)| *k == key)
++            .map(|(_, v)| v.as_str())
++    }
++
++    #[test]
++    fn a_named_button_takes_its_line_and_drops_the_same_buttons_other_keys() {
++        let (conf, _) = Conf::load("A = Space, MouseLeft\nStart = Esc\nLB =\nRightStickUp = Up\n");
++        let entries = overlay_entries(&conf, |_| 0);
++        assert_eq!(value(&entries, "sprint"), Some("Space, Mouse1"));
++        assert_eq!(value(&entries, "confirm"), Some("none"));
++        assert_eq!(value(&entries, "menu"), Some("Esc"));
++        assert_eq!(value(&entries, "pause"), Some("none"));
++        assert_eq!(value(&entries, "map"), Some("none"));
++        assert_eq!(value(&entries, "weapon_wheel"), Some("none"));
++        assert_eq!(value(&entries, "look_up"), Some("Up"));
++        assert_eq!(value(&entries, "reload"), None, "B is not named");
++    }
++
++    #[test]
++    fn places_become_the_layouts_keys() {
++        let (conf, _) =
++            Conf::load("Layout = azerty\nLeftStickUp = Z\nLeftStickLeft = Q\nMenu = Menu\n");
++        let on_azerty = overlay_entries(&conf, azerty);
++        assert_eq!(
++            value(&on_azerty, "move_up"),
++            Some("Z"),
++            "marked Z on an AZERTY host is Z"
++        );
++        assert_eq!(value(&on_azerty, "move_left"), Some("Q"));
++        assert_eq!(value(&on_azerty, "menu"), Some("0x5D"));
++        let on_us = overlay_entries(&conf, |_| 0);
++        assert_eq!(
++            value(&on_us, "move_up"),
++            Some("W"),
++            "the same key on a US host is W"
++        );
++    }
++
++    #[test]
++    fn ignored_options_and_extra_trigger_keys_are_told() {
++        let (conf, _) = Conf::load("Mouse = on\nMouseSensitivity = 0.5\nLT = Z, X\nA = F10\n");
++        assert_eq!(notes(&conf).len(), 4, "{:?}", notes(&conf));
++        let (quiet, _) = Conf::load("LT = Z\nMouseSmoothing = 10\n");
++        assert!(notes(&quiet).is_empty());
++    }
++
++    #[test]
++    fn the_watch_reads_a_new_or_changed_file_only() {
++        let unique = SystemTime::now()
++            .duration_since(SystemTime::UNIX_EPOCH)
++            .unwrap_or_default()
++            .as_nanos();
++        let path = std::env::temp_dir().join(format!(
++            "larp-keybinds-{}-{unique}.conf",
++            std::process::id()
++        ));
++        std::fs::write(&path, "A = Space\n").unwrap();
++        let mut watch = Watch::new(Some(path.clone()));
++        let loaded = watch.poll().expect("a new file is read");
++        assert_eq!(loaded.conf.binds.len(), 1);
++        assert!(watch.poll().is_none(), "unchanged");
++        std::fs::write(&path, "A = Space\nB = R\n").unwrap();
++        let later = SystemTime::now() + Duration::from_secs(5);
++        std::fs::File::options()
++            .write(true)
++            .open(&path)
++            .unwrap()
++            .set_modified(later)
++            .unwrap();
++        let changed = watch.poll().expect("a changed file is read");
++        assert_eq!(changed.conf.binds.len(), 2);
++        std::fs::remove_file(&path).unwrap();
++        assert!(watch.poll().is_none(), "a file gone keeps the word it had");
++    }
++}
+diff --git a/crates/larp-hle/src/modules/gameinput/mouse.rs b/crates/larp-hle/src/modules/gameinput/mouse.rs
+index f0d4076..fdbab97 100644
+--- a/crates/larp-hle/src/modules/gameinput/mouse.rs
++++ b/crates/larp-hle/src/modules/gameinput/mouse.rs
+@@ -18,12 +18,15 @@
+ 
+ use std::collections::HashMap;
+ use std::path::{Path, PathBuf};
+-use std::sync::{Arc, Mutex, OnceLock};
++use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+ use std::sync::atomic::{
+     AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering,
+ };
+ use std::time::Instant;
+ 
++use larp_core::keybinds::{Drain, Smoother, Smoothing};
++
++use super::keybinds;
+ use super::{
+     A, B, DOWN, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PadState, RIGHT, RIGHT_SHOULDER, RIGHT_STICK,
+     UP, VIEW, X, Y, KeyState,
+@@ -525,6 +528,13 @@ struct Bindings {
+     move_down: Vec<u8>,
+     move_left: Vec<u8>,
+     move_right: Vec<u8>,
++    look_up: Vec<u8>,
++    look_down: Vec<u8>,
++    look_left: Vec<u8>,
++    look_right: Vec<u8>,
++    lt_smooth: Smoothing,
++    rt_smooth: Smoothing,
++    mouse_smoothing_ms: f32,
+     /// Vehicle handbrake key when `keyboard_driving = 1` (default Space -> Xbox A,
+     /// yielding back to Xbox X in Cinematic Camera so holding Space enables Auto Drive).
+     handbrake_vk: u8,
+@@ -633,7 +643,7 @@ fn parse_vk(name: &str) -> Option<u8> {
+     }
+ }
+ 
+-fn vk_name(vk: u8) -> String {
++pub(super) fn vk_name(vk: u8) -> String {
+     if vk.is_ascii_uppercase() || vk.is_ascii_digit() {
+         return (vk as char).to_string();
+     }
+@@ -765,6 +775,8 @@ struct LiveStore {
+     keyboard_driving: bool,
+     enabled: bool,
+     profile: Profile,
++    keybinds: Option<keybinds::Overlay>,
++    watch: keybinds::Watch,
+ }
+ 
+ /// The places a `controls.ini` is looked for, in order: `searched` (the
+@@ -809,19 +821,20 @@ fn default_controls_save_path() -> PathBuf {
+             return PathBuf::from(trimmed);
+         }
+     }
+-    if let Ok(exe) = std::env::current_exe() {
+-        if let Some(bin) = exe.parent() {
+-            if bin
+-                .file_name()
+-                .is_some_and(|n| n.eq_ignore_ascii_case("bin"))
+-                && let Some(root) = bin.parent()
+-            {
+-                return root.join("controls.ini");
+-            }
+-            return bin.join("controls.ini");
+-        }
++    larp_folder().map_or_else(|| PathBuf::from("controls.ini"), |dir| dir.join("controls.ini"))
++}
++
++pub(super) fn larp_folder() -> Option<PathBuf> {
++    let exe = std::env::current_exe().ok()?;
++    let bin = exe.parent()?;
++    if bin
++        .file_name()
++        .is_some_and(|n| n.eq_ignore_ascii_case("bin"))
++        && let Some(root) = bin.parent()
++    {
++        return Some(root.to_owned());
+     }
+-    PathBuf::from("controls.ini")
++    Some(bin.to_owned())
+ }
+ 
+ /// The walk keys: `walk` in controls.ini, else `LARP_WALK_KEY`, else none.
+@@ -964,6 +977,13 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
+         move_down: key_list(custom, &["movedown", "move_down"], b'S'),
+         move_left: key_list(custom, &["moveleft", "move_left"], b'A'),
+         move_right: key_list(custom, &["moveright", "move_right"], b'D'),
++        look_up: key_list(custom, &["look_up"], b'I'),
++        look_down: key_list(custom, &["look_down"], b'K'),
++        look_left: key_list(custom, &["look_left"], b'J'),
++        look_right: key_list(custom, &["look_right"], b'L'),
++        lt_smooth: Smoothing::default(),
++        rt_smooth: Smoothing::default(),
++        mouse_smoothing_ms: 0.0,
+         handbrake_vk: single_key(&["handbrake"], 0x20),
+         right_stick_mouse_vk: single_key(&["rightstickmouse", "right_stick_mouse"], 0x12),
+         walk_vks: walk_keys(custom),
+@@ -987,6 +1007,31 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
+     }
+ }
+ 
++fn effective_entries(
++    entries: &HashMap<String, String>,
++    overlay: Option<&keybinds::Overlay>,
++) -> HashMap<String, String> {
++    let mut out = entries.clone();
++    for (key, value) in overlay.map_or(&[][..], |o| &o.entries[..]) {
++        let aliases = CONTROLS.iter().find(|m| m.key == *key).map_or(&[][..], |m| m.aliases);
++        for alias in aliases {
++            out.remove(*alias);
++        }
++        out.insert((*key).to_owned(), value.clone());
++    }
++    out
++}
++
++fn effective_bindings(entries: &HashMap<String, String>, overlay: Option<&keybinds::Overlay>) -> Bindings {
++    let mut b = build_bindings(&effective_entries(entries, overlay));
++    if let Some(o) = overlay {
++        b.lt_smooth = o.conf.left_smooth;
++        b.rt_smooth = o.conf.right_smooth;
++        b.mouse_smoothing_ms = o.conf.mouse_smoothing_ms;
++    }
++    b
++}
++
+ /// Updates `key = value` inside an INI text in place while preserving comments,
+ /// sections, and unrelated lines. Removes duplicate `aliases` so old alias keys
+ /// cannot shadow a newly edited value.
+@@ -1190,7 +1235,9 @@ fn store() -> &'static Mutex<LiveStore> {
+         ADS_SENS_BITS.store(ads_sens.to_bits(), Ordering::Relaxed);
+         WALK_SCALE_BITS.store(walk_scale.to_bits(), Ordering::Relaxed);
+ 
+-        let bindings = Arc::new(build_bindings(&custom));
++        let mut watch = keybinds::Watch::new(None);
++        let overlay = watch.poll();
++        let bindings = Arc::new(effective_bindings(&custom, overlay.as_ref()));
+         if lmb_melee || ads_sens != 1.0 || !bindings.walk_vks.is_empty() {
+             tracing::info!(
+                 lmb_melee,
+@@ -1232,6 +1279,8 @@ fn store() -> &'static Mutex<LiveStore> {
+             keyboard_driving,
+             enabled,
+             profile,
++            keybinds: overlay,
++            watch,
+         };
+         sync_atomics(&live);
+         Mutex::new(live)
+@@ -1267,7 +1316,7 @@ fn mutate_and_save(f: impl FnOnce(&mut LiveStore)) -> Result<PathBuf, String> {
+     let (path, text) = {
+         let mut guard = store().lock().unwrap_or_else(|e| e.into_inner());
+         f(&mut guard);
+-        guard.bindings = Arc::new(build_bindings(&guard.entries));
++        guard.bindings = Arc::new(effective_bindings(&guard.entries, guard.keybinds.as_ref()));
+         sync_atomics(&guard);
+         (guard.path.clone(), guard.raw_text.clone())
+     };
+@@ -1376,9 +1425,10 @@ pub(crate) fn format_binding(control_key: &str) -> String {
+     let Some(meta) = CONTROLS.iter().find(|m| m.key == control_key) else {
+         return "(unknown)".to_owned();
+     };
++    let entries = effective_entries(&guard.entries, guard.keybinds.as_ref());
+     let lookup = std::iter::once(meta.key)
+         .chain(meta.aliases.iter().copied())
+-        .find_map(|k| guard.entries.get(k));
++        .find_map(|k| entries.get(k));
+     match lookup {
+         Some(raw) => {
+             let trimmed = raw.trim();
+@@ -1405,11 +1455,28 @@ pub(crate) fn format_binding(control_key: &str) -> String {
+     }
+ }
+ 
++pub(crate) fn keybinds_file() -> Option<PathBuf> {
++    let guard = store().lock().unwrap_or_else(|e| e.into_inner());
++    guard.keybinds.as_ref().map(|o| o.path.clone())
++}
++
++fn locked_by(overlay: Option<&keybinds::Overlay>, control_key: &str) -> bool {
++    overlay.is_some_and(|o| o.entries.iter().any(|(key, _)| *key == control_key))
++}
++
++pub(crate) fn control_locked(control_key: &str) -> bool {
++    let guard = store().lock().unwrap_or_else(|e| e.into_inner());
++    locked_by(guard.keybinds.as_ref(), control_key)
++}
++
+ pub(crate) fn rebind_control(control_key: &str, raw_vk: u8) -> Result<(String, PathBuf), String> {
+     let meta = CONTROLS
+         .iter()
+         .find(|m| m.key == control_key)
+         .ok_or_else(|| format!("unknown control: {control_key}"))?;
++    if control_locked(meta.key) {
++        return Err("set by keybinds.conf".to_owned());
++    }
+     let vk = normalize_rebind_vk(raw_vk);
+     let name = vk_name(vk);
+     let path = mutate_and_save(|s| {
+@@ -1428,6 +1495,9 @@ pub(crate) fn clear_control(control_key: &str) -> Result<PathBuf, String> {
+         .iter()
+         .find(|m| m.key == control_key)
+         .ok_or_else(|| format!("unknown control: {control_key}"))?;
++    if control_locked(meta.key) {
++        return Err("set by keybinds.conf".to_owned());
++    }
+     mutate_and_save(|s| {
+         for &alias in meta.aliases {
+             s.entries.remove(alias);
+@@ -1709,7 +1779,7 @@ fn binding_key_names() -> Vec<&'static str> {
+         names.push(m.key);
+         names.extend(m.aliases.iter().copied());
+     }
+-    names.extend(["melee", "confirm", "cancel", "pause", "map"]);
++    names.extend(["melee", "confirm", "cancel", "pause", "map", "look_up", "look_down", "look_left", "look_right"]);
+     names
+ }
+ 
+@@ -3225,19 +3295,63 @@ fn trigger_for_seat(
+ /// to the unit circle. While flying, any of `I/J/K/L` claimed by a pilot-seat
+ /// flight bind (e.g. `flight_pitch_down = I`) is excluded so aircraft controls
+ /// do not spin the camera.
+-fn ijkl_right_stick(keys: &[KeyState], flying: bool, flight: &FlightBinds) -> (f32, f32) {
+-    let axis = |vk: u8| -> f32 {
+-        if !(flying && flight.claims(vk)) && key_held(keys, vk) {
++fn ijkl_right_stick(cfg: &Bindings, keys: &[KeyState], mb: u32, flying: bool) -> (f32, f32) {
++    let axis = |vks: &[u8]| -> f32 {
++        if vks.iter().any(|&vk| !(flying && cfg.flight.claims(vk)) && bound_vk_held(keys, mb, vk)) {
+             1.0
+         } else {
+             0.0
+         }
+     };
+-    normalize_unit_circle(axis(b'L') - axis(b'J'), axis(b'I') - axis(b'K'))
++    normalize_unit_circle(
++        axis(&cfg.look_right) - axis(&cfg.look_left),
++        axis(&cfg.look_up) - axis(&cfg.look_down),
++    )
++}
++
++static KEYBINDS_NEXT_US: AtomicU64 = AtomicU64::new(0);
++const KEYBINDS_RECHECK_US: u64 = 1_000_000;
++
++fn recheck_keybinds(now_us: u64) {
++    if now_us < KEYBINDS_NEXT_US.load(Ordering::Relaxed) {
++        return;
++    }
++    KEYBINDS_NEXT_US.store(now_us + KEYBINDS_RECHECK_US, Ordering::Relaxed);
++    let mut guard = store().lock().unwrap_or_else(|e| e.into_inner());
++    if let Some(overlay) = guard.watch.poll() {
++        guard.keybinds = Some(overlay);
++        guard.bindings = Arc::new(effective_bindings(&guard.entries, guard.keybinds.as_ref()));
++        CONFIG_REV.fetch_add(1, Ordering::Release);
++    }
++}
++
++static TRIGGER_SMOOTH: LazyLock<Mutex<[Smoother; 2]>> = LazyLock::new(Default::default);
++static MOUSE_DRAIN: LazyLock<Mutex<Drain>> = LazyLock::new(Default::default);
++
++fn smooth_triggers(
++    cfg: &Bindings,
++    steps: &mut [Smoother; 2],
++    at_the_controls: bool,
++    lt: f32,
++    rt: f32,
++    now_us: u64,
++) -> (f32, f32) {
++    if !at_the_controls {
++        *steps = Default::default();
++        return (lt, rt);
++    }
++    if cfg.lt_smooth.off() && cfg.rt_smooth.off() {
++        return (lt, rt);
++    }
++    (
++        steps[0].step(lt > 0.5, now_us, &cfg.lt_smooth),
++        steps[1].step(rt > 0.5, now_us, &cfg.rt_smooth),
++    )
+ }
+ 
+ /// Builds a `PadState` from PC Mouse & Keyboard when `LARP_CONTROLS=mnk` or mouse is captured.
+ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
++    recheck_keybinds(super::now());
+     let cfg = load_config();
+ 
+     let direct_active = crate::mousehook::active();
+@@ -3373,8 +3487,12 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
+         Ordering::Relaxed,
+     );
+ 
+-    let dx = RAW_DX.swap(0, Ordering::Relaxed) as f32;
+-    let dy = RAW_DY.swap(0, Ordering::Relaxed) as f32;
++    let mut dx = RAW_DX.swap(0, Ordering::Relaxed) as f32;
++    let mut dy = RAW_DY.swap(0, Ordering::Relaxed) as f32;
++    if cfg.mouse_smoothing_ms > 0.0 {
++        let mut drain = MOUSE_DRAIN.lock().unwrap_or_else(|e| e.into_inner());
++        (dx, dy) = drain.step(dx, dy, super::now(), cfg.mouse_smoothing_ms);
++    }
+     let sens = camera_look_sensitivity();
+     let invert_y = INVERT_Y.load(Ordering::Relaxed);
+     let (left_drag, right_drag) = {
+@@ -3409,7 +3527,7 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
+     // Keyboard arrow-style fallback for right stick (I/J/K/L) normalized to unit circle
+     // so diagonal minigame sweeps stay circular instead of sqrt(2) corners.
+     if rx == 0.0 && ry == 0.0 {
+-        (rx, ry) = ijkl_right_stick(keys, flying, &cfg.flight);
++        (rx, ry) = ijkl_right_stick(&cfg, keys, mb, flying);
+     }
+ 
+     if !driving && !flying && cfg.walk_vks.iter().any(|&vk| bound_vk_held(keys, mb, vk)) {
+@@ -3422,6 +3540,11 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
+     if let Some(l) = left_drag {
+         (left_x, left_y) = l;
+     }
++    let (left_trigger, right_trigger) = {
++        let mut steps = TRIGGER_SMOOTH.lock().unwrap_or_else(|e| e.into_inner());
++        let at_the_controls = matches!(seat, crate::vehicle::Seat::Driver | crate::vehicle::Seat::AircraftPilot);
++        smooth_triggers(&cfg, &mut steps, at_the_controls, left_trigger, right_trigger, super::now())
++    };
+ 
+     PadState {
+         buttons,
+@@ -3860,6 +3983,13 @@ mod tests {
+             move_down: vec![b'S'],
+             move_left: vec![b'A'],
+             move_right: vec![b'D'],
++            look_up: vec![b'I'],
++            look_down: vec![b'K'],
++            look_left: vec![b'J'],
++            look_right: vec![b'L'],
++            lt_smooth: Smoothing::default(),
++            rt_smooth: Smoothing::default(),
++            mouse_smoothing_ms: 0.0,
+             handbrake_vk: 0x20,
+             right_stick_mouse_vk: 0x12,
+             walk_vks: Vec::new(),
+@@ -5318,10 +5448,116 @@ mod tests {
+         assert_eq!(trigger_for_seat(&[], MB_RIGHT, cfg.left_trigger_vk, MB_RIGHT, 0x02, true, &cfg.flight), 1.0);
+ 
+         // I/J/K/L drive the right-stick fallback on foot, but not while claimed by flight keys.
+-        assert_eq!(ijkl_right_stick(&[ks(b'I')], false, &cfg.flight), (0.0, 1.0));
+-        assert_eq!(ijkl_right_stick(&[ks(b'I')], true, &cfg.flight), (0.0, 0.0));
+-        assert_eq!(ijkl_right_stick(&[ks(b'J')], true, &cfg.flight), (0.0, 0.0));
+-        assert_eq!(ijkl_right_stick(&[ks(b'K')], true, &cfg.flight), (0.0, 0.0));
+-        assert_eq!(ijkl_right_stick(&[ks(b'L')], true, &cfg.flight), (0.0, 0.0));
++        assert_eq!(ijkl_right_stick(&cfg, &[ks(b'I')], 0, false), (0.0, 1.0));
++        assert_eq!(ijkl_right_stick(&cfg, &[ks(b'I')], 0, true), (0.0, 0.0));
++        assert_eq!(ijkl_right_stick(&cfg, &[ks(b'J')], 0, true), (0.0, 0.0));
++        assert_eq!(ijkl_right_stick(&cfg, &[ks(b'K')], 0, true), (0.0, 0.0));
++        assert_eq!(ijkl_right_stick(&cfg, &[ks(b'L')], 0, true), (0.0, 0.0));
++    }
++
++    fn overlay_of(text: &str, scan_to_vk: impl Fn(u32) -> u32) -> keybinds::Overlay {
++        let (conf, _) = larp_core::keybinds::Conf::load(text);
++        keybinds::Overlay {
++            path: PathBuf::from("keybinds.conf"),
++            entries: keybinds::overlay_entries(&conf, scan_to_vk),
++            conf,
++        }
++    }
++
++    fn vks_of(b: &Bindings, bit: u32) -> Vec<u8> {
++        b.buttons.iter().filter(|&&(_, bound)| bound == bit).map(|&(vk, _)| vk).collect()
++    }
++
++    #[test]
++    fn keybinds_conf_wins_over_controls_ini_and_its_aliases() {
++        let ini = parse_ini_text("a = K\nsprint = G\nconfirm = Enter\nreload = T\n");
++        let b = effective_bindings(&ini, Some(&overlay_of("A = Space\n", |_| 0)));
++        assert_eq!(vks_of(&b, A), vec![0x20], "the alias, sprint and confirm all give way");
++        assert_eq!(vks_of(&b, B), vec![b'T', 0x08], "an action the file does not name keeps controls.ini");
++        let without = effective_bindings(&ini, None);
++        assert_eq!(vks_of(&without, A), vec![b'K', 0x0D]);
++    }
++
++    #[test]
++    fn keybinds_conf_empty_value_unbinds_and_start_drops_pause_and_map() {
++        let b = effective_bindings(&HashMap::new(), Some(&overlay_of("LB =\nStart = Esc\n", |_| 0)));
++        assert!(vks_of(&b, LEFT_SHOULDER).is_empty());
++        assert_eq!(vks_of(&b, MENU), vec![0x1B]);
++    }
++
++    #[test]
++    fn keybinds_conf_mouse_button_presses_its_pad_button() {
++        let b = effective_bindings(&HashMap::new(), Some(&overlay_of("A = MouseLeft\n", |_| 0)));
++        assert_ne!(eval_buttons(&b, &[], MB_LEFT, false, false, false) & A, 0);
++        assert_eq!(eval_buttons(&b, &[ks(0x10)], 0, false, false, false) & A, 0, "Shift no longer presses A");
++    }
++
++    #[test]
++    fn keybinds_conf_azerty_marks_follow_the_host_layout() {
++        let azerty = |scan: u32| match scan {
++            0x11 => u32::from(b'Z'),
++            0x2C => u32::from(b'W'),
++            _ => 0,
++        };
++        let text = "Layout = azerty\nLeftStickUp = Z\n";
++        let on_azerty = effective_bindings(&HashMap::new(), Some(&overlay_of(text, azerty)));
++        assert_eq!(on_azerty.move_up, vec![b'Z']);
++        let on_us = effective_bindings(&HashMap::new(), Some(&overlay_of(text, |_| 0)));
++        assert_eq!(on_us.move_up, vec![b'W']);
++    }
++
++    #[test]
++    fn keybinds_conf_trigger_takes_its_first_key_and_smoothing() {
++        let text = "LT = Q, E\nLTsmoothing = on\nMouseSmoothing = 20\n";
++        let b = effective_bindings(&HashMap::new(), Some(&overlay_of(text, |_| 0)));
++        assert_eq!(b.left_trigger_vk, b'Q');
++        assert_eq!((b.lt_smooth, b.rt_smooth), (Smoothing::ON, Smoothing::default()));
++        assert_eq!(b.mouse_smoothing_ms, 20.0);
++        let plain = effective_bindings(&HashMap::new(), None);
++        assert_eq!((plain.lt_smooth, plain.mouse_smoothing_ms), (Smoothing::default(), 0.0));
++    }
++
++    #[test]
++    fn keybinds_conf_locks_the_rows_it_names() {
++        let o = overlay_of("A = Space\nRightStickUp = Up\n", |_| 0);
++        assert!(locked_by(Some(&o), "sprint"));
++        assert!(!locked_by(Some(&o), "reload"));
++        assert!(!locked_by(None, "sprint"));
++    }
++
++    #[test]
++    fn keybinds_conf_moves_the_right_stick_keys() {
++        let b = effective_bindings(&HashMap::new(), Some(&overlay_of("RightStickUp = Up, MouseButton4\n", |_| 0)));
++        assert_eq!(ijkl_right_stick(&b, &[ks(0x26)], 0, false), (0.0, 1.0));
++        assert_eq!(ijkl_right_stick(&b, &[], MB_X1, false), (0.0, 1.0));
++        assert_eq!(ijkl_right_stick(&b, &[ks(b'I')], 0, false), (0.0, 0.0), "I is free again");
++        assert_eq!(ijkl_right_stick(&b, &[ks(b'L')], 0, false), (1.0, 0.0), "an unnamed direction keeps its key");
++    }
++
++    #[test]
++    fn keybinds_conf_smooths_triggers_only_when_asked() {
++        let mut steps: [Smoother; 2] = Default::default();
++        let plain = default_bindings();
++        assert_eq!(smooth_triggers(&plain, &mut steps, true, 1.0, 0.0, 0), (1.0, 0.0));
++        let mut smooth = default_bindings();
++        smooth.lt_smooth = Smoothing::ON;
++        let mut steps: [Smoother; 2] = Default::default();
++        assert_eq!(smooth_triggers(&smooth, &mut steps, true, 1.0, 1.0, 0), (0.0, 1.0), "RT stays raw");
++        let (lt, _) = smooth_triggers(&smooth, &mut steps, true, 1.0, 1.0, 50_000);
++        assert!(lt > 0.0 && lt < 1.0, "{lt}");
++    }
++
++    #[test]
++    fn keybinds_conf_smooths_triggers_at_the_controls_only() {
++        let mut smooth = default_bindings();
++        smooth.lt_smooth = Smoothing::ON;
++        smooth.rt_smooth = Smoothing::ON;
++        let mut steps: [Smoother; 2] = Default::default();
++        assert_eq!(smooth_triggers(&smooth, &mut steps, false, 1.0, 1.0, 0), (1.0, 1.0), "on foot");
++        assert_eq!(smooth_triggers(&smooth, &mut steps, true, 1.0, 1.0, 10_000), (0.0, 0.0));
++        let (lt, rt) = smooth_triggers(&smooth, &mut steps, true, 1.0, 1.0, 60_000);
++        assert!(lt > 0.0 && lt < 1.0 && rt > 0.0 && rt < 1.0, "{lt} {rt}");
++        assert_eq!(smooth_triggers(&smooth, &mut steps, false, 0.0, 1.0, 70_000), (0.0, 1.0), "out of the seat");
++        assert_eq!(smooth_triggers(&smooth, &mut steps, true, 1.0, 1.0, 80_000), (0.0, 0.0), "the pull starts over");
+     }
+ }
+diff --git a/crates/larp-hle/src/settings/menu.rs b/crates/larp-hle/src/settings/menu.rs
+index 14b7db3..fc897fb 100644
+--- a/crates/larp-hle/src/settings/menu.rs
++++ b/crates/larp-hle/src/settings/menu.rs
+@@ -847,6 +847,9 @@ fn act_on_controls(s: &mut State, act: u32) {
+                     "Fixed by LARP_CONTROLS=pad in the environment: not changed here.".to_owned(),
+                 );
+             }
++            ControlRow::Bind(i) if mouse::control_locked(mouse::CONTROLS[i].key) => {
++                s.menu.note = Some("Set by keybinds.conf: not changed here.".to_owned());
++            }
+             ControlRow::Bind(control_idx) => {
+                 mouse::set_capturing_rebind(true);
+                 s.menu.rebind = Some(Rebind {
+@@ -1030,7 +1033,10 @@ fn control_row_info(item: ControlRow) -> (&'static str, String, &'static str, &'
+     match item {
+         ControlRow::Profile => (
+             "Controls profile",
+-            mouse::profile().label().to_owned(),
++            match mouse::keybinds_file() {
++                Some(_) => format!("{} + keybinds.conf", mouse::profile().label()),
++                None => mouse::profile().label().to_owned(),
++            },
+             "preset",
+             "Classic PC is the default. Shift runs, Ctrl crouches, and middle click switches panels while Tab is held. Picking a preset replaces every binding.",
+         ),
+@@ -1088,7 +1094,8 @@ fn control_row_info(item: ControlRow) -> (&'static str, String, &'static str, &'
+         ),
+         ControlRow::Bind(i) => {
+             let m = mouse::CONTROLS[i];
+-            (m.label, mouse::format_binding(m.key), "rebind", m.about)
++            let tag = if mouse::control_locked(m.key) { "file" } else { "rebind" };
++            (m.label, mouse::format_binding(m.key), tag, m.about)
+         }
+         ControlRow::ResetDefaults => (
+             "Reset / Preset",
+@@ -1128,7 +1135,7 @@ fn show_controls(s: &State) {
+         let label_tone = if selected { Tone::Heading } else { Tone::Text };
+         let mut spans = vec![span(LABEL_AT, label, label_tone)];
+         let tag_tone = match tag {
+-            "env" => Tone::Fixed,
++            "env" | "file" => Tone::Fixed,
+             "restart" => Tone::Later,
+             _ => Tone::Now,
+         };
+diff --git a/docs/controls-and-input.md b/docs/controls-and-input.md
+index f735ae1..1a9276d 100644
+--- a/docs/controls-and-input.md
++++ b/docs/controls-and-input.md
+@@ -67,6 +67,27 @@ Classic PC uses **Mouse4** for left-stick puzzles. Both drag bindings are editab
+ 1. Copy [`docs/controls.example.ini`](controls.example.ini) into your main **`Larp\`** folder and rename it to **`controls.ini`** (next to `options.ini`).
+ 2. Edit any key or sensitivity value and restart the game.
+ 
++### Binding by action (`keybinds.conf`)
++`keybinds.conf` binds keys to gamepad actions (`A`, `LB`, `LT`, `LeftStickUp`…) instead of `controls.ini` names. It is read on top of `controls.ini`: an action the file names takes the keys of its line, and every other action keeps its `controls.ini` keys. The file is optional.
++
++1. Copy [`docs/keybinds.example.conf`](keybinds.example.conf) into the main `Larp\` folder (next to `controls.ini`) and rename it to `keybinds.conf`, or set `LARP_KEYBINDS` to the full path of another file.
++2. Delete the lines of the actions that `controls.ini` and `F10` should keep.
++3. Edit the remaining lines. Changes apply within a second, without a restart.
++
++Details:
++- One action per line, keys separated by commas or spaces. An empty value unbinds the action, and the last line for an action wins. Unknown names are reported in `play.log` and otherwise ignored.
++- Naming `A`, `B`, `X` or `Start` also unbinds the extra keys `controls.ini` gives the same button (`confirm`, `cancel`, `melee`, `pause` and `map`).
++- `LT` and `RT` read only the first key of their line. The left and right mouse buttons still shoot and aim.
++- A letter names the key at the US place of that letter, so `LeftStickUp = W` is the same physical key on every layout. With `Layout = azerty`, the letters A, Q, W and Z name the key marked with them on a French keyboard.
++- `LTsmoothing` and `RTsmoothing` turn a tapped trigger key into a gradual pull, at the wheel and in the pilot's seat only (needs `keyboard_driving`). On foot the key answers at once.
++- `MouseSmoothing` (0 to 1000 ms) spreads mouse motion over the following frames. The direct mouse camera (`LARP_MOUSE_CAMERA=direct`, the default) does not use it.
++- `Mouse` and `MouseSensitivity` are ignored. The mouse settings stay in `F10` → Controls.
++- In `F10` → Controls, the rows of the actions the file names show `file` and cannot be rebound there. The profile row adds `+ keybinds.conf`.
++- Key-cap prompts show the keys read at start. An edit reaches them at the next start.
++- With `LARP_CONTROLS=pad` the file has no effect. A key bound in both files performs both actions.
++
++The `keybinds.conf` format and its reader come from VIctory-linux, written by dapsvi (GPL-3.0-or-later).
++
+ ### Showing PC Key-Cap Button Prompts In-Game
+ With `LARP_PROMPTS=auto` (the default) key caps are chosen at start when `LARP_CONTROLS=mnk` is set or no controller is connected. To force them anyway (for example with a pad plugged in), set in `Larp\bin\launch.ps1`:
+ ```powershell
+diff --git a/docs/environment-variables.md b/docs/environment-variables.md
+index 0717426..002c83f 100644
+--- a/docs/environment-variables.md
++++ b/docs/environment-variables.md
+@@ -27,6 +27,7 @@ The bundled `series-s.cmd` / `series-x.cmd` launchers clear inherited `LARP_*` v
+ | `LARP_CONTROLS` | `auto`, `mnk`, `pad` | `auto` | `mnk` forces PC Mouse & Keyboard mode; `pad` disables Raw Input mouse capture; `auto` uses KB+M until a gamepad is used. |
+ | `LARP_SDL_PATH` | Folder containing `SDL3.dll` | Folder containing `larp.exe` | Sets where the optional SDL controller backend looks for its DLL. See the [controller guide](controls-and-input.md) for SDL and native DualSense support. |
+ | `LARP_CONTROLS_INI` | `<path>` | unset (searched) | Explicit `controls.ini` to load. Unset, it is searched at the Larp root and in `data\7952987A\`, beside `larp.exe`, then in the working directory. |
++| `LARP_KEYBINDS` | `<path>` | unset: `keybinds.conf` at the Larp root, if present | Action file read on top of `controls.ini` (see [Binding by action](controls-and-input.md#binding-by-action-keybindsconf)). Edits apply within a second. |
+ | `LARP_MOUSE_SENS` | float (e.g. `1.0`, `1.5`) | `1.0` | Mouse look sensitivity multiplier (can also be set in `controls.ini`). |
+ | `LARP_MOUSE_INVERT_Y` | `0`, `1` | `0` | Inverts vertical mouse look when `1`. |
+ | `LARP_WHEEL_SCROLL_INVERT` | `0`, `1` | `0` | Inverts scroll-wheel weapon/radio cycling direction. |
+diff --git a/docs/keybinds.example.conf b/docs/keybinds.example.conf
+new file mode 100644
+index 0000000..f1fb186
+--- /dev/null
++++ b/docs/keybinds.example.conf
+@@ -0,0 +1,77 @@
++# Ported from VIctory-linux (keybinds.conf by dapsvi, commit 73c9de1), GPL-3.0-or-later; adapted to larp, 2026-12-08.
++#
++# Copy to `keybinds.conf` in the Larp folder (next to controls.ini), or
++# point LARP_KEYBINDS at your own file. The running title notices edits
++# within a second, without a restart. Lines below are the Classic PC
++# profile's keys, spelled out.
++#
++# Each action line takes that action over from controls.ini, and its row
++# in F10 -> Controls can no longer be rebound there. Delete the lines of
++# the actions controls.ini should keep.
++#
++# One action per line. Several keys can share a button, and one key or
++# mouse button can serve several actions. LT and RT read their first key
++# only. An empty value unbinds. Unknown names only warn.
++
++# Actions (pad controls):
++#   A B X Y                 the face buttons
++#   LB RB LS RS             shoulders, stick clicks
++#   Start View              Menu and View
++#   Up Down Left Right      the d-pad
++#   LT RT                   the triggers
++#   LeftStickUp ... RightStickRight   the stick axes
++
++# Keys: letters, digits, Enter, Esc, Tab, Backspace, Space, arrows
++# (Up Down Left Right), Shift, Ctrl, Alt (both hands) and their L/R
++# prefixes (LShift RShift LCtrl RCtrl LAlt RAlt, one hand), Home, End,
++# PageUp, PageDown, Insert, Delete, Menu, F1 to F12, and the mouse:
++# MouseLeft, MouseRight, MouseMiddle, MouseButton4, MouseButton5
++# (or MB1 ... MB5).
++
++# Layout = azerty (or fr, be): the letters A, Q, W and Z then name the
++# key MARKED with them: LeftStickUp = Z binds the key under the left
++# middle finger on a French board. Absent or us: the US places, as below.
++
++# Options: larp reads but ignores Mouse and MouseSensitivity. The mouse
++# settings stay in F10 -> Controls.
++# MouseSmoothing (0 to 1000 ms) chases the delivered motion: a flick
++# glides over the frames that follow instead of landing at once. The
++# direct mouse camera (LARP_MOUSE_CAMERA=direct) does not use it.
++# Mouse = on
++# MouseSensitivity = 0.1
++MouseSmoothing = 0
++
++# Trigger smoothing: a tapped key reads as a partial pull instead of only
++# 0 or 100%. rise and fall are settle time constants in milliseconds.
++# snap is the percent clamped off both ends: the top snap points floor
++# to full, the bottom snap points floor to zero (0 clamps neither).
++# Three numbers, or on (250 400 5), or off for the raw key. Applied at
++# the wheel and in the pilot's seat only (needs keyboard_driving): on
++# foot the key answers at once.
++LTsmoothing = off
++RTsmoothing = off
++
++A = Space, Enter
++B = Ctrl, Backspace
++X = B
++Y = F, E
++LB = Tab
++RB = Q, MouseMiddle
++LS = Shift
++RS = C
++Start = Esc, P
++View = V, M
++Up = Up, T
++Down = Down
++Left = Left
++Right = Right
++LT = Z
++RT = X
++LeftStickUp = W
++LeftStickDown = S
++LeftStickLeft = A
++LeftStickRight = D
++RightStickUp = I
++RightStickDown = K
++RightStickLeft = J
++RightStickRight = L

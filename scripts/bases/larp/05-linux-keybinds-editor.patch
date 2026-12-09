@@ -1,0 +1,196 @@
+diff --git a/docs/controls-and-input.md b/docs/controls-and-input.md
+index 1a9276d..3b00dd4 100644
+--- a/docs/controls-and-input.md
++++ b/docs/controls-and-input.md
+@@ -85,6 +85,7 @@ Details:
+ - In `F10` → Controls, the rows of the actions the file names show `file` and cannot be rebound there. The profile row adds `+ keybinds.conf`.
+ - Key-cap prompts show the keys read at start. An edit reaches them at the next start.
+ - With `LARP_CONTROLS=pad` the file has no effect. A key bound in both files performs both actions.
++- The graphical editor `keybinds-editor.exe` (built by `linux/build.sh`, or `cargo build --release -p keybinds-editor`) edits the file the game reads when it sits beside `larp.exe`: click an action, then press a key. On Linux, `linux/keybinds-editor.sh` opens it under the Proton of `linux/run.sh` and edits `keybinds.conf` in the data directory (`~/.local/share/larp` by default), which `linux/run.sh` passes to larp.
+ 
+ The `keybinds.conf` format and its reader come from VIctory-linux, written by dapsvi (GPL-3.0-or-later).
+ 
+diff --git a/linux/build.sh b/linux/build.sh
+index 69237c1..e265ceb 100755
+--- a/linux/build.sh
++++ b/linux/build.sh
+@@ -19,7 +19,8 @@ usage() {
+   cat <<'EOF'
+ Usage: linux/build.sh [options] [-- cargo-args...]
+ 
+-Cross-compile larp.exe (x86_64-pc-windows-msvc) and shaders on Linux.
++Cross-compile larp.exe and keybinds-editor.exe (x86_64-pc-windows-msvc) and
++shaders on Linux.
+ 
+ Options:
+   --diag               Build with profile 'diag' and '--features diagnostics'
+@@ -140,8 +141,18 @@ fi
+ 
+ build_cmd+=("${CARGO_ARGS[@]}")
+ 
++editor_cmd=(
++  cargo xwin build
++  --profile "$PROFILE"
++  -p keybinds-editor
++  --target x86_64-pc-windows-msvc
++  --xwin-arch x86_64
++  "${CARGO_ARGS[@]}"
++)
++
+ cd "$REPO_ROOT"
+ "${build_cmd[@]}"
++"${editor_cmd[@]}"
+ 
+ profile_dir="$PROFILE"
+ exe_path="$REPO_ROOT/target/x86_64-pc-windows-msvc/$profile_dir/larp.exe"
+@@ -152,4 +163,11 @@ if [[ ! -f "$exe_path" ]]; then
+   exit 1
+ fi
+ 
++editor_path="$REPO_ROOT/target/x86_64-pc-windows-msvc/$profile_dir/keybinds-editor.exe"
++if [[ ! -f "$editor_path" ]]; then
++  printf 'error: build finished but %s was not produced.\n' "$editor_path" >&2
++  exit 1
++fi
++
+ printf 'Built: %s (%s compiled replacement shaders in target/shader-replace)\n' "$exe_path" "$dxil_count"
++printf 'Built: %s\n' "$editor_path"
+diff --git a/linux/keybinds-editor.sh b/linux/keybinds-editor.sh
+new file mode 100755
+index 0000000..871dea4
+--- /dev/null
++++ b/linux/keybinds-editor.sh
+@@ -0,0 +1,108 @@
++#!/usr/bin/env bash
++set -euo pipefail
++
++SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
++SCRIPT_PATH="$SCRIPT_DIR/$(basename "${BASH_SOURCE[0]}")"
++# shellcheck source=/dev/null
++source "$SCRIPT_DIR/common.sh"
++
++REPO_ROOT="$(larp_repo_root)"
++larp_load_config "$REPO_ROOT"
++
++PROFILE="release"
++
++usage() {
++  cat <<'EOF'
++Usage: linux/keybinds-editor.sh [options]
++
++Open the keybinds.conf editor (keybinds-editor.exe) inside the Proton and the
++prefix linux/run.sh uses. The file edited is LARP_KEYBINDS, else keybinds.conf
++in the data directory (LARP_LINUX_DATA), the one linux/run.sh hands to larp.
++
++Options:
++  --profile <name>  Binary profile: release (default), diag, or tracy
++  -h, --help        Show this help message
++EOF
++}
++
++ORIG_ARGS=("$@")
++while [[ $# -gt 0 ]]; do
++  case "$1" in
++    --profile)
++      if [[ $# -lt 2 ]]; then
++        printf 'error: --profile requires an argument.\n' >&2
++        exit 1
++      fi
++      PROFILE="$2"
++      shift 2
++      ;;
++    -h|--help)
++      usage
++      exit 0
++      ;;
++    *)
++      printf 'error: unknown argument "%s".\n' "$1" >&2
++      usage >&2
++      exit 1
++      ;;
++  esac
++done
++
++case "$PROFILE" in
++  release|diag|tracy) ;;
++  *)
++    printf 'error: invalid profile "%s" (expected release, diag, or tracy).\n' "$PROFILE" >&2
++    exit 1
++    ;;
++esac
++
++if ! command -v umu-run >/dev/null 2>&1; then
++  larp_reexec_in_nix "$REPO_ROOT" "$SCRIPT_PATH" "${ORIG_ARGS[@]}" || true
++  printf 'error: umu-run is required to open the editor under Proton.\n' >&2
++  if [[ -f "$REPO_ROOT/flake.nix" ]]; then
++    printf 'Install umu-launcher or run: nix develop "%s"\n' "$REPO_ROOT" >&2
++  else
++    printf 'Install umu-launcher.\n' >&2
++  fi
++  exit 1
++fi
++
++EDITOR_EXE="$REPO_ROOT/target/x86_64-pc-windows-msvc/$PROFILE/keybinds-editor.exe"
++if [[ ! -f "$EDITOR_EXE" && -f "$REPO_ROOT/bin/keybinds-editor.exe" ]]; then
++  EDITOR_EXE="$REPO_ROOT/bin/keybinds-editor.exe"
++fi
++if [[ ! -f "$EDITOR_EXE" ]]; then
++  printf 'error: keybinds-editor.exe not found at %s\n' "$EDITOR_EXE" >&2
++  printf 'Build it first with: %s/build.sh%s\n' "$SCRIPT_DIR" "$([[ "$PROFILE" == "release" ]] || printf ' --%s' "$PROFILE")" >&2
++  exit 1
++fi
++
++PROTON_DIR="$(larp_find_proton || true)"
++if [[ -z "$PROTON_DIR" ]]; then
++  printf 'error: no Steam Proton installation found. Set PROTONPATH=/path/to/proton.\n' >&2
++  exit 1
++fi
++
++KEYBINDS_FILE="${LARP_KEYBINDS:-$LARP_LINUX_DATA/keybinds.conf}"
++KEYBINDS_DIR=""
++if [[ "$KEYBINDS_FILE" == /* ]]; then
++  KEYBINDS_DIR="$(dirname "$KEYBINDS_FILE")"
++  mkdir -p "$KEYBINDS_DIR"
++  export LARP_KEYBINDS
++  LARP_KEYBINDS="$(larp_to_wine_path "$KEYBINDS_FILE")"
++fi
++
++export GAMEID="${GAMEID:-umu-default}"
++export PROTONPATH="$PROTON_DIR"
++
++PV_RW="$(larp_collect_pv_paths \
++  "$REPO_ROOT" \
++  "$LARP_LINUX_DATA" \
++  "$WINEPREFIX" \
++  "$KEYBINDS_DIR")"
++if [[ -n "$PV_RW" ]]; then
++  export PRESSURE_VESSEL_FILESYSTEMS_RW="$PV_RW"
++fi
++
++printf 'Editing %s\n' "$KEYBINDS_FILE"
++exec umu-run "$EDITOR_EXE"
+diff --git a/linux/run.sh b/linux/run.sh
+index 0b58917..3102cf8 100755
+--- a/linux/run.sh
++++ b/linux/run.sh
+@@ -205,6 +205,12 @@ if [[ -d "$SHADER_REPLACE_DIR" && -z "${LARP_SHADER_REPLACE:-}" ]]; then
+   LARP_SHADER_REPLACE="$(larp_to_wine_path "$SHADER_REPLACE_DIR")"
+ fi
+ 
++KEYBINDS_FILE="${LARP_KEYBINDS:-$LARP_LINUX_DATA/keybinds.conf}"
++if [[ "$KEYBINDS_FILE" == /* && -f "$KEYBINDS_FILE" ]]; then
++  export LARP_KEYBINDS
++  LARP_KEYBINDS="$(larp_to_wine_path "$KEYBINDS_FILE")"
++fi
++
+ export LARP_FRAME_RATE="${LARP_FRAME_RATE:-60}"
+ # Leave LARP_PRELOAD_THREADS unset unless the user chose one so larp's
+ # RAM- and UMA-aware worker cap protects 16 GB systems and handhelds (#456, #755).
+@@ -302,6 +308,7 @@ PRESSURE_VESSEL_FILESYSTEMS_RW=${PRESSURE_VESSEL_FILESYSTEMS_RW:-}
+ LARP_CACHE_DIR:               $LARP_CACHE_DIR
+ LARP_DATA_DIR:                $LARP_DATA_DIR
+ LARP_SHADER_REPLACE:          ${LARP_SHADER_REPLACE:-}
++LARP_KEYBINDS:                ${LARP_KEYBINDS:-}
+ LARP_DLSS_PATH:               ${LARP_DLSS_PATH:-}
+ LARP_UPSCALER:                ${LARP_UPSCALER:-}
+ LARP_UPSCALER_SCALE:          ${LARP_UPSCALER_SCALE:-}

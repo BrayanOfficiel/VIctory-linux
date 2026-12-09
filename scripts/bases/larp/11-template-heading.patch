@@ -1,0 +1,90 @@
+diff --git a/apps/keybinds-editor/src/conf.rs b/apps/keybinds-editor/src/conf.rs
+index baca5d7..1606bf5 100644
+--- a/apps/keybinds-editor/src/conf.rs
++++ b/apps/keybinds-editor/src/conf.rs
+@@ -85,19 +85,23 @@ pub fn managed(text: &str, action: &str) -> bool {
+ }
+ 
+ /// The file the editor starts from when there is none: the template's
+-/// comments and options, without its button lines, so a save writes only
+-/// the buttons the user binds.
++/// comments and options, without its button lines nor the comment that
++/// sits right on top of them, so a save writes only the buttons the user
++/// binds.
+ pub fn fresh(template: &str) -> String {
+-    let mut out = String::new();
++    let mut kept: Vec<&str> = Vec::new();
+     for line in template.lines() {
+         let button = assignment(line)
+             .is_some_and(|(name, _)| ACTIONS.iter().any(|(a, _)| canon(a) == canon(name)));
+-        if !button {
+-            out.push_str(line);
+-            out.push('\n');
++        if button {
++            while kept.last().is_some_and(|l| l.trim_start().starts_with('#')) {
++                kept.pop();
++            }
++        } else {
++            kept.push(line);
+         }
+     }
+-    out
++    kept.iter().flat_map(|line| [line, "\n"]).collect()
+ }
+ 
+ /// Takes every line of the action out of the file, so the button goes
+@@ -331,15 +335,24 @@ mod tests {
+         assert_eq!(back, "A = K");
+     }
+ 
++    #[test]
++    fn a_new_file_drops_the_heading_of_the_button_lines() {
++        let template =
++            "# about\nLTsmoothing = off\n\n# The keys, spelled out.\n# Delete some.\nA = Space\nB = Ctrl\n";
++        assert_eq!(fresh(template), "# about\nLTsmoothing = off\n\n");
++    }
++
+     #[test]
+     fn a_new_file_keeps_the_examples_words_but_no_button() {
+         let example = include_str!("../../../docs/keybinds.example.conf");
+         let mut text = fresh(example);
+         assert!(ACTIONS.iter().all(|(a, _)| managed(&text, a)), "{text}");
++        // the buttons go, and the two lines that introduce them
+         assert_eq!(
+             text.lines().count(),
+-            example.lines().count() - ACTIONS.len()
++            example.lines().count() - ACTIONS.len() - 2
+         );
++        assert!(!text.contains("Classic PC"), "{text}");
+         assert_eq!(
+             text.lines().next(),
+             example.lines().next(),
+diff --git a/docs/keybinds.example.conf b/docs/keybinds.example.conf
+index f1fb186..4d8d683 100644
+--- a/docs/keybinds.example.conf
++++ b/docs/keybinds.example.conf
+@@ -2,12 +2,11 @@
+ #
+ # Copy to `keybinds.conf` in the Larp folder (next to controls.ini), or
+ # point LARP_KEYBINDS at your own file. The running title notices edits
+-# within a second, without a restart. Lines below are the Classic PC
+-# profile's keys, spelled out.
++# within a second, without a restart.
+ #
+ # Each action line takes that action over from controls.ini, and its row
+-# in F10 -> Controls can no longer be rebound there. Delete the lines of
+-# the actions controls.ini should keep.
++# in F10 -> Controls can no longer be rebound there. An action without a
++# line stays with controls.ini and F10.
+ #
+ # One action per line. Several keys can share a button, and one key or
+ # mouse button can serve several actions. LT and RT read their first key
+@@ -51,6 +50,8 @@ MouseSmoothing = 0
+ LTsmoothing = off
+ RTsmoothing = off
+ 
++# The Classic PC profile's keys, spelled out. Delete the lines of the
++# actions controls.ini should keep.
+ A = Space, Enter
+ B = Ctrl, Backspace
+ X = B

@@ -1,0 +1,279 @@
+diff --git a/crates/larp-hle/src/modules/gameinput/keybinds.rs b/crates/larp-hle/src/modules/gameinput/keybinds.rs
+index 3fd5b3c..e448de9 100644
+--- a/crates/larp-hle/src/modules/gameinput/keybinds.rs
++++ b/crates/larp-hle/src/modules/gameinput/keybinds.rs
+@@ -96,6 +96,41 @@ pub(super) fn notes(conf: &Conf) -> Vec<String> {
+     out
+ }
+ 
++/// A key the file gives the entry `to` that `controls.ini` still gives the
++/// entry `also`: one press does both.
++#[derive(Debug, PartialEq)]
++pub(super) struct Collision {
++    pub(super) key: u8,
++    pub(super) to: &'static str,
++    pub(super) also: &'static str,
++}
++
++/// The collisions the file brings: a key the overlay gives an entry, held
++/// in `controls.ini` by another entry the overlay leaves alone. A key the
++/// entry already held in `controls.ini` is no news.
++pub(super) fn collisions(
++    ini: &[(&'static str, Vec<u8>)],
++    overlay: &[(&'static str, Vec<u8>)],
++) -> Vec<Collision> {
++    let held = |entry: &str| {
++        ini.iter()
++            .find(|(e, _)| *e == entry)
++            .map_or(&[][..], |(_, k)| &k[..])
++    };
++    let replaced = |entry: &str| overlay.iter().any(|(e, _)| *e == entry);
++    let mut out = Vec::new();
++    for &(to, ref keys) in overlay {
++        for &key in keys.iter().filter(|k| !held(to).contains(k)) {
++            for &(also, ref theirs) in ini {
++                if !replaced(also) && theirs.contains(&key) {
++                    out.push(Collision { key, to, also });
++                }
++            }
++        }
++    }
++    out
++}
++
+ #[cfg(windows)]
+ fn host_scan_to_vk(scan: u32) -> u32 {
+     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VSC_TO_VK, MapVirtualKeyW};
+@@ -170,7 +205,7 @@ mod tests {
+ 
+     use larp_core::keybinds::Conf;
+ 
+-    use super::{Watch, notes, overlay_entries};
++    use super::{Collision, Watch, collisions, notes, overlay_entries};
+ 
+     fn azerty(scan: u32) -> u32 {
+         match scan {
+@@ -232,6 +267,26 @@ mod tests {
+         assert!(notes(&quiet).is_empty());
+     }
+ 
++    #[test]
++    fn only_a_key_the_file_brings_to_an_entry_collides() {
++        let ini = [
++            ("sprint", vec![0x20]),
++            ("jump", vec![0x20]),
++            ("interact", vec![b'E']),
++            ("confirm", vec![0x0D]),
++        ];
++        let overlay = [("sprint", vec![0x20, b'E', 0x0D]), ("confirm", vec![])];
++        assert_eq!(
++            collisions(&ini, &overlay),
++            [Collision {
++                key: b'E',
++                to: "sprint",
++                also: "interact"
++            }],
++            "Space was sprint's already, Enter's confirm is replaced"
++        );
++    }
++
+     #[test]
+     fn the_watch_reads_a_new_or_changed_file_only() {
+         let unique = SystemTime::now()
+diff --git a/crates/larp-hle/src/modules/gameinput/mouse.rs b/crates/larp-hle/src/modules/gameinput/mouse.rs
+index fdbab97..97bb018 100644
+--- a/crates/larp-hle/src/modules/gameinput/mouse.rs
++++ b/crates/larp-hle/src/modules/gameinput/mouse.rs
+@@ -1032,6 +1032,69 @@ fn effective_bindings(entries: &HashMap<String, String>, overlay: Option<&keybin
+     b
+ }
+ 
++/// The rows that act only in a seat (at the wheel, in the pilot's seat):
++/// there they replace the on-foot action of their key on purpose.
++fn seat_only(key: &str) -> bool {
++    key.starts_with("flight_") || matches!(key, "handbrake" | "horn" | "radio_wheel" | "headlights")
++}
++
++/// The keys `keybinds.conf` brings into a second action through
++/// `controls.ini` (see `keybinds::collisions`). Each F10 row holds its keys
++/// as F10 shows them; the binding keys without a row count only when the
++/// file names them. Shift, Ctrl and Alt compare with their hands.
++fn keybinds_collisions(
++    entries: &HashMap<String, String>,
++    overlay: &[(&'static str, String)],
++) -> Vec<keybinds::Collision> {
++    let keys = |text: &str| -> Vec<u8> {
++        text.split(',')
++            .filter_map(|p| parse_vk(p.trim()))
++            .map(normalize_rebind_vk)
++            .collect()
++    };
++    let mut ini: Vec<(&'static str, Vec<u8>)> = CONTROLS
++        .iter()
++        .filter(|m| !seat_only(m.key))
++        .map(|m| {
++            let raw = std::iter::once(m.key)
++                .chain(m.aliases.iter().copied())
++                .find_map(|k| entries.get(k))
++                .map(|v| v.trim());
++            let held = match raw {
++                Some(v) if v.eq_ignore_ascii_case("none") || v.eq_ignore_ascii_case("unbound") => Vec::new(),
++                Some(v) if !keys(v).is_empty() => keys(v),
++                _ => keys(m.default_text),
++            };
++            (m.key, held)
++        })
++        .collect();
++    for name in UNLISTED_BINDINGS {
++        if let Some(v) = entries.get(name) {
++            ini.push((name, keys(v)));
++        }
++    }
++    let overlay: Vec<(&'static str, Vec<u8>)> = overlay.iter().map(|(e, v)| (*e, keys(v))).collect();
++    keybinds::collisions(&ini, &overlay)
++}
++
++/// One collision as the log and F10 tell it.
++fn collision_text(c: &keybinds::Collision) -> String {
++    let label = |entry: &'static str| CONTROLS.iter().find(|m| m.key == entry).map_or(entry, |m| m.label);
++    format!(
++        "{} is {} in keybinds.conf and still {} in controls.ini: one press does both",
++        vk_name(c.key),
++        label(c.to),
++        label(c.also)
++    )
++}
++
++fn warn_collisions(entries: &HashMap<String, String>, overlay: Option<&keybinds::Overlay>) {
++    let Some(o) = overlay else { return };
++    for c in keybinds_collisions(entries, &o.entries) {
++        tracing::warn!(file = %o.path.display(), "keybinds: {}", collision_text(&c));
++    }
++}
++
+ /// Updates `key = value` inside an INI text in place while preserving comments,
+ /// sections, and unrelated lines. Removes duplicate `aliases` so old alias keys
+ /// cannot shadow a newly edited value.
+@@ -1237,6 +1300,7 @@ fn store() -> &'static Mutex<LiveStore> {
+ 
+         let mut watch = keybinds::Watch::new(None);
+         let overlay = watch.poll();
++        warn_collisions(&custom, overlay.as_ref());
+         let bindings = Arc::new(effective_bindings(&custom, overlay.as_ref()));
+         if lmb_melee || ads_sens != 1.0 || !bindings.walk_vks.is_empty() {
+             tracing::info!(
+@@ -1469,6 +1533,17 @@ pub(crate) fn control_locked(control_key: &str) -> bool {
+     locked_by(guard.keybinds.as_ref(), control_key)
+ }
+ 
++/// The collisions `keybinds.conf` brings to this F10 row, either way.
++pub(crate) fn keybinds_collision_notes(control_key: &str) -> Vec<String> {
++    let guard = store().lock().unwrap_or_else(|e| e.into_inner());
++    let Some(o) = guard.keybinds.as_ref() else { return Vec::new() };
++    keybinds_collisions(&guard.entries, &o.entries)
++        .iter()
++        .filter(|c| c.to == control_key || c.also == control_key)
++        .map(collision_text)
++        .collect()
++}
++
+ pub(crate) fn rebind_control(control_key: &str, raw_vk: u8) -> Result<(String, PathBuf), String> {
+     let meta = CONTROLS
+         .iter()
+@@ -1779,10 +1854,15 @@ fn binding_key_names() -> Vec<&'static str> {
+         names.push(m.key);
+         names.extend(m.aliases.iter().copied());
+     }
+-    names.extend(["melee", "confirm", "cancel", "pause", "map", "look_up", "look_down", "look_left", "look_right"]);
++    names.extend(UNLISTED_BINDINGS);
+     names
+ }
+ 
++/// The `controls.ini` keys that bind a key but have no F10 row.
++const UNLISTED_BINDINGS: [&str; 9] = [
++    "melee", "confirm", "cancel", "pause", "map", "look_up", "look_down", "look_left", "look_right",
++];
++
+ /// `text` without the lines that set any of `names` (comments and the rest stay).
+ fn remove_ini_keys(text: &str, names: &[&str]) -> String {
+     let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+@@ -3319,6 +3399,7 @@ fn recheck_keybinds(now_us: u64) {
+     KEYBINDS_NEXT_US.store(now_us + KEYBINDS_RECHECK_US, Ordering::Relaxed);
+     let mut guard = store().lock().unwrap_or_else(|e| e.into_inner());
+     if let Some(overlay) = guard.watch.poll() {
++        warn_collisions(&guard.entries, Some(&overlay));
+         guard.keybinds = Some(overlay);
+         guard.bindings = Arc::new(effective_bindings(&guard.entries, guard.keybinds.as_ref()));
+         CONFIG_REV.fetch_add(1, Ordering::Release);
+@@ -4066,6 +4147,34 @@ mod tests {
+         }
+     }
+ 
++    /// The controls a game without `controls.ini` starts with.
++    fn default_controls() -> HashMap<String, String> {
++        let mut text = String::new();
++        let mut entries = HashMap::new();
++        load_profile(&mut text, &mut entries);
++        entries
++    }
++
++    #[test]
++    fn the_shipped_keybinds_bring_no_collision_to_the_default_controls() {
++        let (conf, warns) = larp_core::keybinds::Conf::load(include_str!("../../../../../docs/keybinds.example.conf"));
++        assert!(warns.is_empty(), "{warns:?}");
++        let overlay = keybinds::overlay_entries(&conf, |_| 0);
++        assert_eq!(keybinds_collisions(&default_controls(), &overlay), []);
++    }
++
++    #[test]
++    fn a_key_the_file_brings_is_told_against_the_on_foot_entries() {
++        let (conf, _) = larp_core::keybinds::Conf::load("X = G\nA = LShift\n");
++        let overlay = keybinds::overlay_entries(&conf, |_| 0);
++        let clash = |key, to, also| keybinds::Collision { key, to, also };
++        assert_eq!(
++            keybinds_collisions(&default_controls(), &overlay),
++            [clash(b'G', "jump", "walk"), clash(0x10, "sprint", "crouch")],
++            "G is also the horn and the landing gear, in a seat only; LShift is Shift"
++        );
++    }
++
+     #[test]
+     fn upsert_ini_key_preserves_comments_and_deduplicates_aliases() {
+         let raw = "# User comment\n[Controls]\na = Shift\nsensitivity = 1.5\njump = Space\n";
+diff --git a/crates/larp-hle/src/settings/menu.rs b/crates/larp-hle/src/settings/menu.rs
+index fc897fb..671b63e 100644
+--- a/crates/larp-hle/src/settings/menu.rs
++++ b/crates/larp-hle/src/settings/menu.rs
+@@ -1177,10 +1177,15 @@ fn show_controls(s: &State) {
+     let effect_text = if s.menu.rebind.is_some() {
+         "Press any keyboard key or Mouse3/4/5 to bind. Esc cancels; Delete clears the binding.".to_owned()
+     } else if let Some(ControlRow::Bind(i)) = list.get(at).copied() {
+-        format!(
+-            "Default: {}. Applies immediately and updates controls.ini (keycap prompts update on restart).",
+-            mouse::CONTROLS[i].default_text
+-        )
++        let clashes = mouse::keybinds_collision_notes(mouse::CONTROLS[i].key);
++        if clashes.is_empty() {
++            format!(
++                "Default: {}. Applies immediately and updates controls.ini (keycap prompts update on restart).",
++                mouse::CONTROLS[i].default_text
++            )
++        } else {
++            clashes.join(" ")
++        }
+     } else {
+         "Applies immediately and updates controls.ini. Hotkeys while captured: [ / ] adjust sensitivity."
+             .to_owned()
+diff --git a/docs/controls-and-input.md b/docs/controls-and-input.md
+index d2b47be..f94b876 100644
+--- a/docs/controls-and-input.md
++++ b/docs/controls-and-input.md
+@@ -84,7 +84,7 @@ Details:
+ - `Mouse` and `MouseSensitivity` are ignored. The mouse settings stay in `F10` → Controls.
+ - In `F10` → Controls, the rows of the actions the file names show `file` and cannot be rebound there. The profile row adds `+ keybinds.conf`.
+ - Key-cap prompts show the keys read at start. An edit reaches them at the next start.
+-- With `LARP_CONTROLS=pad` the file has no effect. A key bound in both files performs both actions.
++- With `LARP_CONTROLS=pad` the file has no effect. A key bound in both files performs both actions. When the file gives an action a key that another action still holds in `controls.ini`, `play.log` warns at load and at each reload, and the `F10` row of either action names the other. Rows used only at the wheel or in the pilot's seat (handbrake, horn, radio, headlights, aircraft keys) are not reported.
+ - The graphical editor `keybinds-editor.exe` (built by `linux/build.sh`, or `cargo build --release -p keybinds-editor`) edits the file the game reads when it sits beside `larp.exe`: click an action, then press a key (`Esc` and `Delete` included; a click elsewhere cancels). The `×` in an action's box, or a right click on it, removes the action's line and gives the action back to `controls.ini` and `F10`. Without a file, it starts from the example's comments and options and writes only the actions bound in it. An action the file does not name shows `F10`. On Linux, `linux/keybinds-editor.sh` opens it under the Proton of `linux/run.sh` and edits `keybinds.conf` in the data directory (`~/.local/share/larp` by default), which `linux/run.sh` passes to larp.
+ 
+ The `keybinds.conf` format and its reader come from VIctory-linux, written by dapsvi (GPL-3.0-or-later).

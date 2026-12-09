@@ -1,0 +1,163 @@
+diff --git a/apps/keybinds-editor/src/conf.rs b/apps/keybinds-editor/src/conf.rs
+index f653fb9..e637f33 100644
+--- a/apps/keybinds-editor/src/conf.rs
++++ b/apps/keybinds-editor/src/conf.rs
+@@ -46,22 +46,56 @@ fn canon(name: &str) -> &str {
+     }
+ }
+ 
+-/// The keys an action binds now, as written; empty when unbound or absent.
+-pub fn bound_keys(text: &str, action: &str) -> Vec<String> {
++/// The name a line sets and its value, comments aside; `None` for a line
++/// setting nothing.
++fn assignment(line: &str) -> Option<(&str, &str)> {
++    let body = line.split('#').next().unwrap_or("").trim();
++    body.split_once('=')
++        .map(|(name, value)| (name.trim(), value))
++}
++
++/// The keys of the action's line, as written; `None` when no line names it.
++fn line_keys(text: &str, action: &str) -> Option<Vec<String>> {
+     let want = canon(action);
+     for line in text.lines() {
+-        let body = line.split('#').next().unwrap_or("").trim();
+-        if let Some((name, keys)) = body.split_once('=')
+-            && canon(name.trim()) == want
++        if let Some((name, keys)) = assignment(line)
++            && canon(name) == want
+         {
+-            return keys
+-                .split([' ', ','])
+-                .filter(|k| !k.is_empty())
+-                .map(str::to_owned)
+-                .collect();
++            return Some(
++                keys.split([' ', ','])
++                    .filter(|k| !k.is_empty())
++                    .map(str::to_owned)
++                    .collect(),
++            );
++        }
++    }
++    None
++}
++
++/// The keys an action binds now, as written; empty when unbound or absent.
++pub fn bound_keys(text: &str, action: &str) -> Vec<String> {
++    line_keys(text, action).unwrap_or_default()
++}
++
++/// Whether no line names the action, so `controls.ini` and F10 keep it.
++pub fn managed(text: &str, action: &str) -> bool {
++    line_keys(text, action).is_none()
++}
++
++/// The file the editor starts from when there is none: the template's
++/// comments and options, without its button lines, so a save writes only
++/// the buttons the user binds.
++pub fn fresh(template: &str) -> String {
++    let mut out = String::new();
++    for line in template.lines() {
++        let button = assignment(line)
++            .is_some_and(|(name, _)| ACTIONS.iter().any(|(a, _)| *a == canon(name)));
++        if !button {
++            out.push_str(line);
++            out.push('\n');
+         }
+     }
+-    Vec::new()
++    out
+ }
+ 
+ /// Rewrites the action's line to bind exactly these keys, or adds one at
+@@ -238,6 +272,45 @@ mod tests {
+         assert_eq!(actions_for_key(&text, "MouseLeft"), ["A", "B"]);
+     }
+ 
++    #[test]
++    fn a_button_without_a_line_is_left_to_f10() {
++        let text = "# A = K\nB = R\nMenu = Esc\nLB = \n";
++        assert!(managed(text, "A"), "a comment names nothing");
++        assert!(!managed(text, "B"));
++        assert!(!managed(text, "Start"), "Menu is Start");
++        assert!(
++            !managed(text, "LB"),
++            "an empty line unbinds, it does not hand back"
++        );
++        assert!(managed(text, "RB"));
++    }
++
++    #[test]
++    fn a_new_file_keeps_the_examples_words_but_no_button() {
++        let example = include_str!("../../../docs/keybinds.example.conf");
++        let mut text = fresh(example);
++        assert!(ACTIONS.iter().all(|(a, _)| managed(&text, a)), "{text}");
++        assert_eq!(
++            text.lines().count(),
++            example.lines().count() - ACTIONS.len()
++        );
++        assert_eq!(
++            text.lines().next(),
++            example.lines().next(),
++            "the credit stays"
++        );
++        assert_eq!(option(&text, "MouseSmoothing").as_deref(), Some("0"));
++        assert_eq!(option(&text, "LTsmoothing").as_deref(), Some("off"));
++        // the first binding writes its own line and nothing else
++        set_binding(&mut text, "A", &["K"]);
++        let named: Vec<&str> = ACTIONS
++            .iter()
++            .map(|(a, _)| *a)
++            .filter(|a| !managed(&text, a))
++            .collect();
++        assert_eq!(named, ["A"]);
++    }
++
+     #[test]
+     fn the_azerty_layout_renames_four_letters() {
+         assert!(is_azerty("Layout = fr\n"));
+diff --git a/apps/keybinds-editor/src/main.rs b/apps/keybinds-editor/src/main.rs
+index bf9cca8..c0be6f0 100644
+--- a/apps/keybinds-editor/src/main.rs
++++ b/apps/keybinds-editor/src/main.rs
+@@ -171,8 +171,10 @@ impl Editor {
+             .nth(1)
+             .map(PathBuf::from)
+             .unwrap_or_else(larp_conf);
++        // No file yet: the example's words without its buttons, so every
++        // button stays with F10 until the user binds it here.
+         let text = std::fs::read_to_string(&path)
+-            .unwrap_or_else(|_| include_str!("../../../docs/keybinds.example.conf").to_owned());
++            .unwrap_or_else(|_| conf::fresh(include_str!("../../../docs/keybinds.example.conf")));
+         Editor {
+             path,
+             text,
+@@ -1099,6 +1101,15 @@ impl eframe::App for Editor {
+                         FontId::proportional(12.0),
+                         PINK,
+                     );
++                } else if conf::managed(&self.text, action) {
++                    // No line: controls.ini and F10 keep the button.
++                    painter.text(
++                        pos2(chip.max.x - 10.0, chip.center().y),
++                        Align2::RIGHT_CENTER,
++                        "F10",
++                        FontId::monospace(12.5),
++                        DIM,
++                    );
+                 } else if keys.is_empty() {
+                     // Unbound: the empty set, drawn - a ring with a
+                     // slash, not the character, which never sits right.
+diff --git a/docs/controls-and-input.md b/docs/controls-and-input.md
+index 3b00dd4..f735fb7 100644
+--- a/docs/controls-and-input.md
++++ b/docs/controls-and-input.md
+@@ -85,7 +85,7 @@ Details:
+ - In `F10` → Controls, the rows of the actions the file names show `file` and cannot be rebound there. The profile row adds `+ keybinds.conf`.
+ - Key-cap prompts show the keys read at start. An edit reaches them at the next start.
+ - With `LARP_CONTROLS=pad` the file has no effect. A key bound in both files performs both actions.
+-- The graphical editor `keybinds-editor.exe` (built by `linux/build.sh`, or `cargo build --release -p keybinds-editor`) edits the file the game reads when it sits beside `larp.exe`: click an action, then press a key. On Linux, `linux/keybinds-editor.sh` opens it under the Proton of `linux/run.sh` and edits `keybinds.conf` in the data directory (`~/.local/share/larp` by default), which `linux/run.sh` passes to larp.
++- The graphical editor `keybinds-editor.exe` (built by `linux/build.sh`, or `cargo build --release -p keybinds-editor`) edits the file the game reads when it sits beside `larp.exe`: click an action, then press a key. Without a file, it starts from the example's comments and options and writes only the actions bound in it. An action the file does not name shows `F10`. On Linux, `linux/keybinds-editor.sh` opens it under the Proton of `linux/run.sh` and edits `keybinds.conf` in the data directory (`~/.local/share/larp` by default), which `linux/run.sh` passes to larp.
+ 
+ The `keybinds.conf` format and its reader come from VIctory-linux, written by dapsvi (GPL-3.0-or-later).
+ 
