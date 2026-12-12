@@ -14,6 +14,8 @@ The base is larp `8e011c6` (release `v1.3.1-linux-rc.4`). The patches are in
 | Patch | Change |
 | --- | --- |
 | `01` | larp's pull request 2307: fixes for FSR 3.1 frame generation (screen edges, the car, its shadow) |
+| `02` | larp's pull request 5573, merged in larp after this release: a command allocator that was reset stays with its thread |
+| `03` | larp's pull request 4460, open in larp: under Wine, command allocators are let go once the card runs short of memory. Without it the title's memory on the card grows with play time until the frame rate falls (larp's issue 4110) |
 | `04` | `keybinds.conf` is read on top of `controls.ini`. A button the file names takes its keys from the file, and its `F10` row says so. A button the file leaves out keeps `controls.ini` and `F10`. The right stick's keys are larp's own `right_stick_*` |
 | `05` to `09` | The keybinds editor (`keybinds-editor.exe`), by dapsvi, ported from this repository. It starts from a file without button lines and shows `F10` for a button the file does not name |
 | `10` | A key the file gives to a button while `controls.ini` still uses it elsewhere is reported in the log and on the `F10` row |
