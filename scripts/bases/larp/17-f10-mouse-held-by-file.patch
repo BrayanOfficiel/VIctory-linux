@@ -1,0 +1,195 @@
+diff --git a/crates/larp-hle/src/modules/gameinput/mouse.rs b/crates/larp-hle/src/modules/gameinput/mouse.rs
+index 0cac33b..5c25e58 100644
+--- a/crates/larp-hle/src/modules/gameinput/mouse.rs
++++ b/crates/larp-hle/src/modules/gameinput/mouse.rs
+@@ -1511,6 +1511,9 @@ pub(crate) fn set_live_enabled(on: bool) -> Result<PathBuf, String> {
+ }
+ 
+ pub(crate) fn set_sensitivity(sens: f32) -> Result<PathBuf, String> {
++    if load_config().look_sens.is_some() {
++        return Err("set by keybinds.conf".to_owned());
++    }
+     let clamped = sens.clamp(MIN_SENS, MAX_SENS);
+     mutate_and_save(|s| {
+         s.sens = clamped;
+@@ -1522,6 +1525,10 @@ pub(crate) fn set_sensitivity(sens: f32) -> Result<PathBuf, String> {
+ }
+ 
+ pub(crate) fn adjust_sensitivity(factor: f32) -> f32 {
++    if load_config().look_sens.is_some() {
++        tracing::info!("mouse sensitivity is set by keybinds.conf: [ and ] leave it");
++        return look_sensitivity();
++    }
+     let cur = saved_look_sensitivity();
+     let next = (cur * factor).clamp(MIN_SENS, MAX_SENS);
+     let _ = set_sensitivity(next);
+@@ -2289,6 +2296,19 @@ pub fn look_sensitivity() -> f32 {
+     look_sensitivity_of(&load_config(), saved_look_sensitivity())
+ }
+ 
++/// What F10's sensitivity row shows, and whether `keybinds.conf` holds it
++/// (`Mouse = off` or a `MouseSensitivity` line).
++fn sensitivity_row_of(cfg: &Bindings, saved: f32) -> (String, bool) {
++    if !cfg.mouse_aim {
++        return ("off".to_owned(), true);
++    }
++    (format!("{:.2}", look_sensitivity_of(cfg, saved)), cfg.look_sens.is_some())
++}
++
++pub(crate) fn sensitivity_row() -> (String, bool) {
++    sensitivity_row_of(&load_config(), saved_look_sensitivity())
++}
++
+ /// `keybinds.conf`'s `MouseSmoothing`, in ms (0: none).
+ pub fn mouse_smoothing_ms() -> f32 {
+     load_config().mouse_smoothing_ms
+@@ -6458,6 +6478,25 @@ mod tests {
+         assert_eq!(aim_counts(&effective_bindings(&ini, None), 18, -11), (18, -11));
+     }
+ 
++    fn with_file(text: &str) -> Bindings {
++        effective_bindings(&HashMap::new(), Some(&overlay_of(text, |_| 0)))
++    }
++
++    #[test]
++    fn keybinds_conf_sensitivity_shows_on_the_f10_row() {
++        assert_eq!(sensitivity_row_of(&with_file("MouseSensitivity = 0.2\n"), 3.0), ("2.00".into(), true));
++    }
++
++    #[test]
++    fn keybinds_conf_mouse_off_shows_on_the_f10_row() {
++        assert_eq!(sensitivity_row_of(&with_file("Mouse = off\n"), 3.0), ("off".into(), true));
++    }
++
++    #[test]
++    fn no_mouse_line_leaves_the_f10_row_alone() {
++        assert_eq!(sensitivity_row_of(&with_file("A = Space\n"), 3.0), ("3.00".into(), false));
++    }
++
+     #[cfg(windows)]
+     #[test]
+     fn mouse_off_in_keybinds_conf_gathers_no_raw_motion() {
+diff --git a/crates/larp-hle/src/settings/extra.rs b/crates/larp-hle/src/settings/extra.rs
+index 1735d43..bef3926 100644
+--- a/crates/larp-hle/src/settings/extra.rs
++++ b/crates/larp-hle/src/settings/extra.rs
+@@ -307,13 +307,30 @@ fn default_of(o: &Start) -> usize {
+     if o.key == "panel_scale" { o.values.iter().position(|(v, _)| *v == "100").unwrap_or(0) } else { 0 }
+ }
+ 
+-/// Whether what goes first (the environment, the command line) fixes the option.
+-pub(super) fn fixed(i: usize) -> bool {
+-    match STARTS[i].first {
++/// What fixes the option `key`: `keybinds.conf` for the sensitivity when
++/// the file holds the mouse, else `first` when it chooses.
++fn fixed_by_of(key: &str, first: Option<&'static str>, first_chooses: bool, file_holds: bool) -> Option<&'static str> {
++    if key == "sensitivity" && file_holds {
++        return Some("keybinds.conf");
++    }
++    first.filter(|_| first_chooses)
++}
++
++/// What fixes the option, if anything does: `keybinds.conf`, or what goes
++/// first (the environment, the command line).
++pub(super) fn fixed_by(i: usize) -> Option<&'static str> {
++    let o = &STARTS[i];
++    let first_chooses = match o.first {
+         Some(first) if first.starts_with("--") => std::env::args().any(|a| a == first || a.starts_with(&format!("{first}="))),
+         Some(var) => env_chooses(std::env::var_os(var).as_deref()) && !SET_BY_MENU.lock().unwrap_or_else(|e| e.into_inner()).contains(&var),
+         None => false,
+-    }
++    };
++    fixed_by_of(o.key, o.first, first_chooses, mouse::sensitivity_row().1)
++}
++
++/// Whether something fixes the option (see [`fixed_by`]).
++pub(super) fn fixed(i: usize) -> bool {
++    fixed_by(i).is_some()
+ }
+ 
+ /// Whether a start option's variable, of the value `value`, chooses for it:
+@@ -625,6 +642,21 @@ pub(super) fn set_heap(mb: u32) -> bool {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn the_file_fixes_the_sensitivity_before_the_environment() {
++        assert_eq!(fixed_by_of("sensitivity", Some("LARP_MOUSE_SENS"), true, true), Some("keybinds.conf"));
++        assert_eq!(fixed_by_of("sensitivity", Some("LARP_MOUSE_SENS"), false, true), Some("keybinds.conf"));
++        assert_eq!(fixed_by_of("sensitivity", Some("LARP_MOUSE_SENS"), true, false), Some("LARP_MOUSE_SENS"));
++        assert_eq!(fixed_by_of("sensitivity", Some("LARP_MOUSE_SENS"), false, false), None);
++    }
++
++    #[test]
++    fn other_options_keep_their_variable() {
++        assert_eq!(fixed_by_of("invert_y", Some("LARP_MOUSE_INVERT_Y"), true, true), Some("LARP_MOUSE_INVERT_Y"));
++        assert_eq!(fixed_by_of("invert_y", Some("LARP_MOUSE_INVERT_Y"), false, true), None);
++        assert_eq!(fixed_by_of("stretch", Some("--stretch"), true, false), Some("--stretch"));
++    }
++
+     /// An empty or blank variable chooses nothing, as its readers take it:
+     /// the menu's choice is used at the start and the row is not shown as
+     /// fixed by the environment.
+diff --git a/crates/larp-hle/src/settings/look.rs b/crates/larp-hle/src/settings/look.rs
+index 607d189..4512b5c 100644
+--- a/crates/larp-hle/src/settings/look.rs
++++ b/crates/larp-hle/src/settings/look.rs
+@@ -423,7 +423,10 @@ pub(super) fn act_on(s: &mut State, act: u32) {
+                 }
+             }
+             Some(&Item::Start(i)) if super::extra::fixed(i) => {
+-                s.menu.note = Some(t("look.start.fixed").to_owned());
++                s.menu.note = Some(match super::extra::fixed_by(i) {
++                    Some(file @ "keybinds.conf") => larp_core::i18n::format("look.start.fixed_by", &[&file]),
++                    _ => t("look.start.fixed").to_owned(),
++                });
+             }
+             Some(&Item::Start(i)) => {
+                 let n = super::extra::STARTS[i].values.len();
+@@ -840,8 +843,8 @@ fn view(s: &mut State) -> View {
+             } else {
+                 vec![t("look.console.next").to_owned()]
+             };
+-            if super::extra::fixed(i) {
+-                notes.push(larp_core::i18n::format("look.start.fixed_by", &[&o.first.unwrap_or("")]));
++            if let Some(by) = super::extra::fixed_by(i) {
++                notes.push(larp_core::i18n::format("look.start.fixed_by", &[&by]));
+             }
+             (
+                 t(&format!("look.start.{}.label", o.key)).to_owned(),
+diff --git a/crates/larp-hle/src/settings/menu.rs b/crates/larp-hle/src/settings/menu.rs
+index 69d4643..1335d9f 100644
+--- a/crates/larp-hle/src/settings/menu.rs
++++ b/crates/larp-hle/src/settings/menu.rs
+@@ -881,6 +881,9 @@ fn act_on_controls(s: &mut State, act: u32) {
+             ControlRow::Bind(i) if mouse::control_locked(mouse::CONTROLS[i].key) => {
+                 s.menu.note = Some("Set by keybinds.conf: not changed here.".to_owned());
+             }
++            ControlRow::Sensitivity if mouse::sensitivity_row().1 => {
++                s.menu.note = Some("Set by keybinds.conf: not changed here.".to_owned());
++            }
+             ControlRow::Bind(control_idx) => {
+                 mouse::set_capturing_rebind(true);
+                 s.menu.rebind = Some(Rebind {
+@@ -1085,12 +1088,15 @@ fn control_row_info(item: ControlRow) -> (&'static str, String, &'static str, &'
+             },
+             "Enable PC mouse & keyboard input (controllers still work; LARP_CONTROLS=pad locks off).",
+         ),
+-        ControlRow::Sensitivity => (
+-            "Mouse sensitivity",
+-            format!("{:.2}", mouse::look_sensitivity()),
+-            "now",
+-            "Mouse look speed multiplier (works for both stick and direct camera; [ and ] adjust live).",
+-        ),
++        ControlRow::Sensitivity => {
++            let (value, file) = mouse::sensitivity_row();
++            (
++                "Mouse sensitivity",
++                value,
++                if file { "file" } else { "now" },
++                "Mouse look speed multiplier (works for both stick and direct camera; [ and ] adjust live).",
++            )
++        }
+         ControlRow::InvertY => (
+             "Invert mouse Y",
+             on_off(mouse::look_invert_y()),

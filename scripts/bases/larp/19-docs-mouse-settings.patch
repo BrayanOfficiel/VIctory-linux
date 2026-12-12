@@ -1,0 +1,68 @@
+diff --git a/docs/controls-and-input.md b/docs/controls-and-input.md
+index dec8f9e..a307bde 100644
+--- a/docs/controls-and-input.md
++++ b/docs/controls-and-input.md
+@@ -83,12 +83,12 @@ Details:
+ - `LT` and `RT` read only the first key of their line. The left and right mouse buttons still shoot and aim.
+ - A letter names the key at the US place of that letter, so `LeftStickUp = W` is the same physical key on every layout. With `Layout = azerty`, the letters A, Q, W and Z name the key marked with them on a French keyboard.
+ - `LTsmoothing` and `RTsmoothing` turn a tapped trigger key into a gradual pull, at the wheel and in the pilot's seat only (needs `keyboard_driving`). On foot the key answers at once.
+-- `MouseSmoothing` (0 to 1000 ms) spreads mouse motion over the following frames. The direct mouse camera (`LARP_MOUSE_CAMERA=direct`, the default) does not use it.
+-- `Mouse` and `MouseSensitivity` are ignored. The mouse settings stay in `F10` → Controls.
+-- In `F10` → Controls, the rows of the actions the file names show `file` and cannot be rebound there. The profile row adds `+ keybinds.conf`.
++- `MouseSmoothing` (0 to 1000 ms) spreads mouse motion over the following frames, with the direct mouse camera (`LARP_MOUSE_CAMERA=direct`, the default) as with the stick.
++- `MouseSensitivity` (0.01 to 2) sets the look sensitivity in place of `F10` → Controls, `controls.ini` and `LARP_MOUSE_SENS`. `0.1` is larp's own speed (`F10` 1.00), and `0.2` matches 2.00. `Mouse = off` (or `MouseAim = off`) keeps mouse motion from turning the camera, the stick or the weapon wheel. The mouse buttons and the scroll wheel still act, and the cursor stays captured (`F6` frees it). Without these lines the mouse settings stay with `F10`.
++- In `F10` → Controls, the rows of the actions the file names show `file` and cannot be rebound there. So does the sensitivity row when the file sets `MouseSensitivity` or `Mouse = off`, which it then shows as `off`. The profile row adds `+ keybinds.conf`.
+ - Key-cap prompts show the keys read at start. An edit reaches them at the next start.
+ - With `LARP_CONTROLS=pad` the file has no effect. A key bound in both files performs both actions. When the file gives an action a key that another action still holds in `controls.ini`, `play.log` warns at load and at each reload, and the `F10` row of either action names the other. Rows used only at the wheel or in the pilot's seat (handbrake, horn, radio, headlights, aircraft keys) are not reported.
+-- The graphical editor `keybinds-editor.exe` (built by `linux/build.sh`, or `cargo build --release -p keybinds-editor`) edits the file the game reads when it sits beside `larp.exe`: click an action, then press a key (`Esc` and `Delete` included; a click elsewhere cancels). The `×` in an action's box, or a right click on it, removes the action's line and gives the action back to `controls.ini` and `F10`. Without a file, it starts from the example's comments and options and writes only the actions bound in it. An action the file does not name shows `F10`. On Linux, `linux/keybinds-editor.sh` opens it under the Proton of `linux/run.sh`. It edits `keybinds.conf` in the data directory (`~/.local/share/larp` by default) when that file exists, since `linux/run.sh` passes it to larp, and otherwise `keybinds.conf` in the larp folder, which a running title picks up.
++- The graphical editor `keybinds-editor.exe` (built by `linux/build.sh`, or `cargo build --release -p keybinds-editor`) edits the file the game reads when it sits beside `larp.exe`: click an action, then press a key (`Esc` and `Delete` included, a click elsewhere cancels). The `×` in an action's box, or a right click on it, removes the action's line and gives the action back to `controls.ini` and `F10`. Without a file, it starts from the example's comments and options and writes only the actions bound in it. An action the file does not name shows `F10`. The three mouse boxes under the right stick set `Mouse` (Mouse aim, a click), `MouseSensitivity` (Drag speed, a drag) and `MouseSmoothing` (Mouse trail, a drag). Drag speed shows `F10` while the file has no `MouseSensitivity` line, and its `×` hands the sensitivity back to `F10`. On Linux, `linux/keybinds-editor.sh` opens it under the Proton of `linux/run.sh`. It edits `keybinds.conf` in the data directory (`~/.local/share/larp` by default) when that file exists, since `linux/run.sh` passes it to larp, and otherwise `keybinds.conf` in the larp folder, which a running title picks up.
+ 
+ The `keybinds.conf` format and its reader come from VIctory-linux, written by dapsvi (GPL-3.0-or-later).
+ 
+diff --git a/docs/environment-variables.md b/docs/environment-variables.md
+index 751d47b..b6e3e58 100644
+--- a/docs/environment-variables.md
++++ b/docs/environment-variables.md
+@@ -41,7 +41,7 @@ Folder and file variables (`LARP_DATA_DIR`, `LARP_CACHE_DIR`, `LARP_GAME_DIR`, `
+ | `LARP_SDL_PATH` | Folder containing `SDL3.dll` | Folder containing `larp.exe` | Sets where the optional SDL controller backend looks for its DLL. See the [controller guide](controls-and-input.md) for SDL and native DualSense support. |
+ | `LARP_CONTROLS_INI` | `<path>` | unset (searched) | Explicit `controls.ini` to load (surrounding spaces and quotes are dropped). Unset, it is searched at the Larp root and in `data\7952987A\`, beside `larp.exe`, in the working directory, then in the folder of the title's `settings.ini`. |
+ | `LARP_KEYBINDS` | `<path>` | unset: `keybinds.conf` at the Larp root, if present | Action file read on top of `controls.ini` (see [Binding by action](controls-and-input.md#binding-by-action-keybindsconf)). Edits apply within a second. |
+-| `LARP_MOUSE_SENS` | float (e.g. `1.0`, `1.5`) | `1.0` | Mouse look sensitivity multiplier (can also be set in `controls.ini`). |
++| `LARP_MOUSE_SENS` | float (e.g. `1.0`, `1.5`) | `1.0` | Mouse look sensitivity multiplier (can also be set in `controls.ini`). `MouseSensitivity` in `keybinds.conf` goes first. |
+ | `LARP_MOUSE_INVERT_Y` | `0`, `1` | `0` | Inverts vertical mouse look when `1`. |
+ | `LARP_WHEEL_SCROLL_INVERT` | `0`, `1` | `0` | Inverts scroll-wheel weapon/radio cycling direction. |
+ | `LARP_VEHICLE_AUTO_CENTER` | `1`/`on`, `auto`, `0`/`off` | `1` (on) | `0` keeps the vehicle camera where you left it (no auto-center); `auto` holds it free for 1.5 s after mouse motion, then auto-centers smoothly (build 1.0.2.1). Also `vehicle_auto_center` in `controls.ini`. |
+@@ -102,7 +102,7 @@ Folder and file variables (`LARP_DATA_DIR`, `LARP_CACHE_DIR`, `LARP_GAME_DIR`, `
+ | `LARP_FSR_PATH` | `<folder>` | unset (`fsr\` beside `larp.exe`) | Folder holding FSR's `amd_fidelityfx_loader_dx12.dll` for AMD FSR upscaling/frame generation. Unset with no `fsr\` folder beside `larp.exe`, FSR is unavailable. |
+ | `LARP_REFLEX_SLEEP` | `0`, `off`, `false`, `no` to disable | `1` (on) | Controls whether `reflex::tick_begin()` calls the driver's pre-tick Reflex CPU sleep. Setting `0` skips only the pre-tick sleep while keeping Streamline Reflex and PCL frame markers active for DLSS Frame Generation. Not a free throughput switch: skipping the pre-tick sleep can keep ~1 additional frame queued on the host, trading input-to-photon latency for copy/graphics queue overlap (observed under Linux Proton / vkd3d-proton; native Windows untested). |
+ | `LARP_DITTOSR_PATH` | `<folder>` | `dittosr\` beside `larp.exe` | Folder holding DittoSR's `amd_fidelityfx_dx12.dll` (and its `dittosr.ini`): the upscaler `dittosr` and the frame generator `ditto` in the `F10` menu. DittoSR's frame generation is given the frame without the interface and the interface is put back over its frames unmoved (off with `LARP_FG_HUDLESS=0`). |
+-| `LARP_MOUSE_CAMERA` | `direct`, `1`, `native` / `stick`, `0`, `off` | `direct` (when MnK is on) | Direct 1:1 mouse camera (no stick deadzone/smoothing, automatic fallback in menus/wheels/non-1.0.2.1 builds), ported from Darner. Set to `stick` or `0` to restore right-stick mouse emulation; `LARP_MOUSE_CAMERA_SENS` sets radians per mouse count (default `0.0015`). |
++| `LARP_MOUSE_CAMERA` | `direct`, `1`, `native` / `stick`, `0`, `off` | `direct` (when MnK is on) | Direct 1:1 mouse camera (no stick deadzone, no smoothing unless `MouseSmoothing` in `keybinds.conf` asks for it, automatic fallback in menus/wheels/non-1.0.2.1 builds), ported from Darner. Set to `stick` or `0` to restore right-stick mouse emulation. `LARP_MOUSE_CAMERA_SENS` sets radians per mouse count at sensitivity 1.0 (default `0.0015`). |
+ | `LARP_WALK_KEY` | key name(s), e.g. `G` | unset (no walk key) | Hold to walk: the left stick is shortened to `LARP_WALK_SCALE`. `walk` in `controls.ini` wins. |
+ | `LARP_WALK_SCALE` | `0.1`-`0.95` | `0.4` | Left-stick length while the walk key is held (`walk_scale` in `controls.ini`). |
+ | `LARP_LMB_MELEE` | `0`, `1` | `0` | On foot and unarmed, LMB also presses X (melee); never with a weapon. Needs build 1.0.2.1 (`lmb_melee`). |
+diff --git a/docs/keybinds.example.conf b/docs/keybinds.example.conf
+index 4d8d683..998626f 100644
+--- a/docs/keybinds.example.conf
++++ b/docs/keybinds.example.conf
+@@ -31,11 +31,16 @@
+ # key MARKED with them: LeftStickUp = Z binds the key under the left
+ # middle finger on a French board. Absent or us: the US places, as below.
+ 
+-# Options: larp reads but ignores Mouse and MouseSensitivity. The mouse
+-# settings stay in F10 -> Controls.
++# Options: a MouseSensitivity line, or Mouse = off, takes the mouse
++# sensitivity over from F10 -> Controls, whose row then shows `file`.
++# Without them F10 keeps it.
++# Mouse = off: the mouse no longer turns anything. Its buttons and wheel
++# still act, and the cursor stays captured (F6 frees it).
++# MouseSensitivity (0.01 to 2): 0.1 is larp's own speed (F10 1.00), and
++# 0.2 matches F10 2.00.
+ # MouseSmoothing (0 to 1000 ms) chases the delivered motion: a flick
+-# glides over the frames that follow instead of landing at once. The
+-# direct mouse camera (LARP_MOUSE_CAMERA=direct) does not use it.
++# glides over the frames that follow instead of landing at once, with
++# the direct mouse camera as on the stick.
+ # Mouse = on
+ # MouseSensitivity = 0.1
+ MouseSmoothing = 0

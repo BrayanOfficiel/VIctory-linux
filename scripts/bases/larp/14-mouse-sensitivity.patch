@@ -1,0 +1,214 @@
+diff --git a/crates/larp-core/src/keybinds.rs b/crates/larp-core/src/keybinds.rs
+index eb167a7..94902e8 100644
+--- a/crates/larp-core/src/keybinds.rs
++++ b/crates/larp-core/src/keybinds.rs
+@@ -39,6 +39,10 @@ impl Smoothing {
+     }
+ }
+ 
++/// The `MouseSensitivity` that turns the camera at larp's own speed: dapsvi's
++/// default, 0.0015 radians per count on the direct camera.
++pub const MOUSE_SENSITIVITY_UNIT: f32 = 0.1;
++
+ /// What one `keybinds.conf` says.
+ #[derive(Clone, Debug, Default, PartialEq)]
+ pub struct Conf {
+@@ -162,6 +166,13 @@ impl Conf {
+         }
+         (c, warns)
+     }
++
++    /// larp's look sensitivity for the file's `MouseSensitivity`, with
++    /// [`MOUSE_SENSITIVITY_UNIT`] as larp's 1.0; `None` without that line.
++    #[must_use]
++    pub fn look_multiplier(&self) -> Option<f32> {
++        self.mouse_sensitivity.map(|s| s / MOUSE_SENSITIVITY_UNIT)
++    }
+ }
+ 
+ /// The US place of the marked letter `letter` on an AZERTY board. Its own
+@@ -568,6 +579,29 @@ mod tests {
+         assert_eq!(c.mouse_sensitivity, Some(0.5));
+     }
+ 
++    #[test]
++    fn the_files_default_sensitivity_is_the_layers_own() {
++        let (c, _) = Conf::load("MouseSensitivity = 0.1\n");
++        let m = c.look_multiplier().expect("a line gives a multiplier");
++        assert!((m - 1.0).abs() < 1e-4, "{m}");
++    }
++
++    #[test]
++    fn sensitivity_scales_the_look_in_proportion() {
++        for (line, want) in [("0.01", 0.1), ("0.25", 2.5), ("2", 20.0)] {
++            let (c, _) = Conf::load(&format!("MouseSensitivity = {line}\n"));
++            let m = c.look_multiplier().expect("a line gives a multiplier");
++            assert!((m - want).abs() < 1e-4, "{line}: {m}");
++        }
++    }
++
++    #[test]
++    fn a_silent_file_gives_no_look_multiplier() {
++        for text in ["", "A = Space\n", "MouseSensitivity = 9\n"] {
++            assert_eq!(Conf::load(text).0.look_multiplier(), None, "{text:?}");
++        }
++    }
++
+     #[test]
+     fn trigger_smoothing_values() {
+         assert_eq!(parse_smoothing(""), Ok(Smoothing::default()));
+diff --git a/crates/larp-hle/src/modules/gameinput/keybinds.rs b/crates/larp-hle/src/modules/gameinput/keybinds.rs
+index 0294c83..d5bd3db 100644
+--- a/crates/larp-hle/src/modules/gameinput/keybinds.rs
++++ b/crates/larp-hle/src/modules/gameinput/keybinds.rs
+@@ -76,9 +76,6 @@ pub(super) fn notes(conf: &Conf) -> Vec<String> {
+             "Mouse is ignored: the mouse settings stay those of F10 and the environment".to_owned(),
+         );
+     }
+-    if conf.mouse_sensitivity.is_some() {
+-        out.push("MouseSensitivity is ignored: F10 -> Controls keeps the sensitivity".to_owned());
+-    }
+     for (control, vks) in &conf.binds {
+         if matches!(control, PadControl::LeftTrigger | PadControl::RightTrigger) && vks.len() > 1 {
+             out.push(format!(
+@@ -190,7 +187,12 @@ fn load(path: &Path, text: &str) -> Overlay {
+         tracing::warn!(file = %path.display(), "keybinds: {w}");
+     }
+     let entries = overlay_entries(&conf, host_scan_to_vk);
+-    tracing::info!(file = %path.display(), actions = conf.binds.len(), "keybinds loaded");
++    tracing::info!(
++        file = %path.display(),
++        actions = conf.binds.len(),
++        mouse_sensitivity = ?conf.mouse_sensitivity,
++        "keybinds loaded"
++    );
+     Overlay {
+         path: path.to_owned(),
+         entries,
+@@ -261,7 +263,7 @@ mod tests {
+     #[test]
+     fn ignored_options_and_extra_trigger_keys_are_told() {
+         let (conf, _) = Conf::load("Mouse = on\nMouseSensitivity = 0.5\nLT = Z, X\nA = F10\n");
+-        assert_eq!(notes(&conf).len(), 4, "{:?}", notes(&conf));
++        assert_eq!(notes(&conf).len(), 3, "{:?}", notes(&conf));
+         let (quiet, _) = Conf::load("LT = Z\nMouseSmoothing = 10\n");
+         assert!(notes(&quiet).is_empty());
+     }
+diff --git a/crates/larp-hle/src/modules/gameinput/mouse.rs b/crates/larp-hle/src/modules/gameinput/mouse.rs
+index 812cc28..76deae4 100644
+--- a/crates/larp-hle/src/modules/gameinput/mouse.rs
++++ b/crates/larp-hle/src/modules/gameinput/mouse.rs
+@@ -644,6 +644,9 @@ struct Bindings {
+     lt_smooth: Smoothing,
+     rt_smooth: Smoothing,
+     mouse_smoothing_ms: f32,
++    /// The look sensitivity `keybinds.conf`'s `MouseSensitivity` sets, over
++    /// `controls.ini` and F10 (None: the file has no such line).
++    look_sens: Option<f32>,
+     /// Vehicle handbrake key when `keyboard_driving = 1` (default Space -> Xbox A,
+     /// yielding back to Xbox X in Cinematic Camera so holding Space enables Auto Drive).
+     handbrake_vk: u8,
+@@ -1072,6 +1075,7 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
+         lt_smooth: Smoothing::default(),
+         rt_smooth: Smoothing::default(),
+         mouse_smoothing_ms: 0.0,
++        look_sens: None,
+         handbrake_vk: single_key(&["handbrake"], 0x20),
+         right_stick_mouse_vk: single_key(&["rightstickmouse", "right_stick_mouse"], 0x12),
+         right_stick_up: key_for(&["rightstickup", "right_stick_up"], b'I'),
+@@ -1120,6 +1124,7 @@ fn effective_bindings(entries: &HashMap<String, String>, overlay: Option<&keybin
+         b.lt_smooth = o.conf.left_smooth;
+         b.rt_smooth = o.conf.right_smooth;
+         b.mouse_smoothing_ms = o.conf.mouse_smoothing_ms;
++        b.look_sens = o.conf.look_multiplier();
+     }
+     b
+ }
+@@ -1513,7 +1518,7 @@ pub(crate) fn set_sensitivity(sens: f32) -> Result<PathBuf, String> {
+ }
+ 
+ pub(crate) fn adjust_sensitivity(factor: f32) -> f32 {
+-    let cur = look_sensitivity();
++    let cur = saved_look_sensitivity();
+     let next = (cur * factor).clamp(MIN_SENS, MAX_SENS);
+     let _ = set_sensitivity(next);
+     next
+@@ -2265,13 +2270,25 @@ pub(super) fn discard_motion() {
+ }
+ 
+ /// The saved look sensitivity (`controls.ini` `sensitivity`, `LARP_MOUSE_SENS`;
+-/// 1.0 by default). Used by F10 Controls and the `[` / `]` adjustment; this is
+-/// never multiplied by `ads_sensitivity`.
+-pub fn look_sensitivity() -> f32 {
++/// 1.0 by default), whatever `keybinds.conf` says. What F10 writes and the
++/// settings export carry.
++pub fn saved_look_sensitivity() -> f32 {
+     let _ = load_config();
+     f32::from_bits(SENS_BITS.load(Ordering::Relaxed)).max(0.01)
+ }
+ 
++/// The look sensitivity in force: `keybinds.conf`'s `MouseSensitivity`
++/// when the file has the line, else the saved one. Used by F10 Controls
++/// and the `[` / `]` adjustment; this is never multiplied by
++/// `ads_sensitivity`.
++pub fn look_sensitivity() -> f32 {
++    look_sensitivity_of(&load_config(), saved_look_sensitivity())
++}
++
++fn look_sensitivity_of(cfg: &Bindings, saved: f32) -> f32 {
++    cfg.look_sens.unwrap_or(saved).max(0.01)
++}
++
+ /// Runtime camera look: `look_sensitivity()` times `ads_sensitivity` while
+ /// aiming a weapon. Used by `mnk_pad` and the direct mouse camera.
+ pub fn camera_look_sensitivity() -> f32 {
+@@ -4612,6 +4629,7 @@ mod tests {
+             lt_smooth: Smoothing::default(),
+             rt_smooth: Smoothing::default(),
+             mouse_smoothing_ms: 0.0,
++            look_sens: None,
+             handbrake_vk: 0x20,
+             right_stick_mouse_vk: 0x12,
+             right_stick_up: vec![b'I'],
+@@ -6387,6 +6405,28 @@ mod tests {
+         assert_eq!((plain.lt_smooth, plain.mouse_smoothing_ms), (Smoothing::default(), 0.0));
+     }
+ 
++    #[test]
++    fn keybinds_conf_sensitivity_takes_over_the_saved_one() {
++        let ini = parse_ini_text("sensitivity = 3.0\n");
++        let b = effective_bindings(&ini, Some(&overlay_of("MouseSensitivity = 0.2\n", |_| 0)));
++        let s = look_sensitivity_of(&b, 3.0);
++        assert!((s - 2.0).abs() < 1e-4, "{s}");
++    }
++
++    #[test]
++    fn no_mouse_line_leaves_the_mouse_to_larp() {
++        let ini = parse_ini_text("sensitivity = 1.7\n");
++        let b = effective_bindings(&ini, Some(&overlay_of("A = Space\n", |_| 0)));
++        let plain = effective_bindings(&ini, None);
++        assert_eq!(b.look_sens, None);
++        assert_eq!(b.mouse_smoothing_ms, 0.0);
++        assert_eq!(look_sensitivity_of(&b, 1.7), 1.7);
++        assert_eq!(
++            (b.look_sens, b.mouse_smoothing_ms),
++            (plain.look_sens, plain.mouse_smoothing_ms)
++        );
++    }
++
+     #[test]
+     fn keybinds_conf_locks_the_rows_it_names() {
+         let o = overlay_of("A = Space\nRightStickUp = Up\n", |_| 0);
+diff --git a/crates/larp-hle/src/settings/share.rs b/crates/larp-hle/src/settings/share.rs
+index dd3b31f..941d7a1 100644
+--- a/crates/larp-hle/src/settings/share.rs
++++ b/crates/larp-hle/src/settings/share.rs
+@@ -103,7 +103,7 @@ pub(super) fn snapshot(s: &State) -> Vec<Entry> {
+     let profile = mouse::profile();
+     out.push(entry(CONTROLS_SECTION, "profile", profile.as_str()));
+     out.push(entry(CONTROLS_SECTION, "enabled", if mouse::live_enabled() { "1" } else { "0" }));
+-    out.push(entry(CONTROLS_SECTION, "sensitivity", format!("{:.2}", mouse::look_sensitivity())));
++    out.push(entry(CONTROLS_SECTION, "sensitivity", format!("{:.2}", mouse::saved_look_sensitivity())));
+     out.push(entry(CONTROLS_SECTION, "invert_y", if mouse::look_invert_y() { "1" } else { "0" }));
+     out.push(entry(CONTROLS_SECTION, "wheel_invert", if mouse::wheel_invert() { "1" } else { "0" }));
+     out.push(entry(CONTROLS_SECTION, "vehicle_auto_center", mouse::vehicle_auto_center_mode().ini_value()));

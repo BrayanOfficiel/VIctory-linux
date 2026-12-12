@@ -21,6 +21,7 @@ The base is larp `8e011c6` (release `v1.3.1-linux-rc.4`). The patches are in
 | `10` | A key the file gives to a button while `controls.ini` still uses it elsewhere is reported in the log and on the `F10` row |
 | `11` | The second keys that had no `F10` row have one |
 | `12`, `13` | The example file's heading, and the file `linux/keybinds-editor.sh` edits |
+| `14` to `19` | The mouse settings of `keybinds.conf` act on larp. `MouseSensitivity` sets the look sensitivity, where 0.1 is larp's own (`F10` at 1.00). `Mouse = off` stops the mouse from turning the camera and keeps its buttons. `MouseSmoothing` also trails larp's direct camera. The `F10` sensitivity row says when the file holds it, and the editor shows its mouse boxes |
 
 The trigger smoothing of `keybinds.conf` applies at the wheel and at the
 controls of an aircraft only. Button prompts follow the device in use through

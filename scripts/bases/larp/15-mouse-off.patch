@@ -1,0 +1,203 @@
+diff --git a/crates/larp-core/src/keybinds.rs b/crates/larp-core/src/keybinds.rs
+index 94902e8..e84f843 100644
+--- a/crates/larp-core/src/keybinds.rs
++++ b/crates/larp-core/src/keybinds.rs
+@@ -173,6 +173,12 @@ impl Conf {
+     pub fn look_multiplier(&self) -> Option<f32> {
+         self.mouse_sensitivity.map(|s| s / MOUSE_SENSITIVITY_UNIT)
+     }
++
++    /// Whether mouse motion aims: yes unless the file says `Mouse = off`.
++    #[must_use]
++    pub fn mouse_aims(&self) -> bool {
++        self.mouse_aim != Some(false)
++    }
+ }
+ 
+ /// The US place of the marked letter `letter` on an AZERTY board. Its own
+@@ -602,6 +608,16 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn mouse_aims_unless_the_file_says_off() {
++        for text in ["", "Mouse = on\n", "Mouse = maybe\n"] {
++            assert!(Conf::load(text).0.mouse_aims(), "{text:?}");
++        }
++        for text in ["Mouse = off\n", "MouseAim = 0\n", "Mouse =\n"] {
++            assert!(!Conf::load(text).0.mouse_aims(), "{text:?}");
++        }
++    }
++
+     #[test]
+     fn trigger_smoothing_values() {
+         assert_eq!(parse_smoothing(""), Ok(Smoothing::default()));
+diff --git a/crates/larp-hle/src/modules/gameinput/keybinds.rs b/crates/larp-hle/src/modules/gameinput/keybinds.rs
+index d5bd3db..1c64dc5 100644
+--- a/crates/larp-hle/src/modules/gameinput/keybinds.rs
++++ b/crates/larp-hle/src/modules/gameinput/keybinds.rs
+@@ -71,11 +71,6 @@ pub(super) fn overlay_entries(
+ pub(super) fn notes(conf: &Conf) -> Vec<String> {
+     const OWN_KEYS: [u8; 6] = [0x79, 0x78, 0x74, 0x77, 0xDB, 0xDD];
+     let mut out = Vec::new();
+-    if conf.mouse_aim.is_some() {
+-        out.push(
+-            "Mouse is ignored: the mouse settings stay those of F10 and the environment".to_owned(),
+-        );
+-    }
+     for (control, vks) in &conf.binds {
+         if matches!(control, PadControl::LeftTrigger | PadControl::RightTrigger) && vks.len() > 1 {
+             out.push(format!(
+@@ -261,9 +256,9 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn ignored_options_and_extra_trigger_keys_are_told() {
++    fn extra_trigger_keys_and_own_keys_are_told() {
+         let (conf, _) = Conf::load("Mouse = on\nMouseSensitivity = 0.5\nLT = Z, X\nA = F10\n");
+-        assert_eq!(notes(&conf).len(), 3, "{:?}", notes(&conf));
++        assert_eq!(notes(&conf).len(), 2, "{:?}", notes(&conf));
+         let (quiet, _) = Conf::load("LT = Z\nMouseSmoothing = 10\n");
+         assert!(notes(&quiet).is_empty());
+     }
+diff --git a/crates/larp-hle/src/modules/gameinput/mouse.rs b/crates/larp-hle/src/modules/gameinput/mouse.rs
+index 76deae4..12424be 100644
+--- a/crates/larp-hle/src/modules/gameinput/mouse.rs
++++ b/crates/larp-hle/src/modules/gameinput/mouse.rs
+@@ -647,6 +647,8 @@ struct Bindings {
+     /// The look sensitivity `keybinds.conf`'s `MouseSensitivity` sets, over
+     /// `controls.ini` and F10 (None: the file has no such line).
+     look_sens: Option<f32>,
++    /// Whether mouse motion aims: false when `keybinds.conf` says `Mouse = off`.
++    mouse_aim: bool,
+     /// Vehicle handbrake key when `keyboard_driving = 1` (default Space -> Xbox A,
+     /// yielding back to Xbox X in Cinematic Camera so holding Space enables Auto Drive).
+     handbrake_vk: u8,
+@@ -1076,6 +1078,7 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
+         rt_smooth: Smoothing::default(),
+         mouse_smoothing_ms: 0.0,
+         look_sens: None,
++        mouse_aim: true,
+         handbrake_vk: single_key(&["handbrake"], 0x20),
+         right_stick_mouse_vk: single_key(&["rightstickmouse", "right_stick_mouse"], 0x12),
+         right_stick_up: key_for(&["rightstickup", "right_stick_up"], b'I'),
+@@ -1125,6 +1128,7 @@ fn effective_bindings(entries: &HashMap<String, String>, overlay: Option<&keybin
+         b.rt_smooth = o.conf.right_smooth;
+         b.mouse_smoothing_ms = o.conf.mouse_smoothing_ms;
+         b.look_sens = o.conf.look_multiplier();
++        b.mouse_aim = o.conf.mouse_aims();
+     }
+     b
+ }
+@@ -2289,6 +2293,12 @@ fn look_sensitivity_of(cfg: &Bindings, saved: f32) -> f32 {
+     cfg.look_sens.unwrap_or(saved).max(0.01)
+ }
+ 
++/// The raw counts mouse motion hands on: none under `Mouse = off`.
++#[cfg(any(windows, test))]
++fn aim_counts(cfg: &Bindings, dx: i32, dy: i32) -> (i32, i32) {
++    if cfg.mouse_aim { (dx, dy) } else { (0, 0) }
++}
++
+ /// Runtime camera look: `look_sensitivity()` times `ads_sensitivity` while
+ /// aiming a weapon. Used by `mnk_pad` and the direct mouse camera.
+ pub fn camera_look_sensitivity() -> f32 {
+@@ -3158,7 +3168,8 @@ pub fn handle_window_message(
+                 return false;
+             }
+             if let Some((dx, dy)) = os_raw_mouse_delta(lparam) {
+-                // Relative motion
++                // Relative motion; none at all under keybinds.conf's `Mouse = off`.
++                let (dx, dy) = aim_counts(&load_config(), dx, dy);
+                 RAW_DX.fetch_add(dx, Ordering::Relaxed);
+                 RAW_DY.fetch_add(dy, Ordering::Relaxed);
+                 if dx != 0 || dy != 0 {
+@@ -3923,6 +3934,7 @@ pub(crate) struct StoreTestGuard {
+     prev_keyboard_driving: bool,
+     prev_enabled: bool,
+     prev_profile: Profile,
++    prev_keybinds: Option<keybinds::Overlay>,
+     temp_dir: PathBuf,
+ }
+ 
+@@ -3940,7 +3952,8 @@ impl Drop for StoreTestGuard {
+         s.keyboard_driving = self.prev_keyboard_driving;
+         s.enabled = self.prev_enabled;
+         s.profile = self.prev_profile;
+-        s.bindings = Arc::new(build_bindings(&s.entries));
++        s.keybinds = self.prev_keybinds.take();
++        s.bindings = Arc::new(effective_bindings(&s.entries, s.keybinds.as_ref()));
+         sync_atomics(&s);
+         let _ = std::fs::remove_dir_all(&self.temp_dir);
+     }
+@@ -3966,6 +3979,7 @@ pub(crate) fn isolate_store_for_test(tag: &str) -> StoreTestGuard {
+         prev_keyboard_driving: s.keyboard_driving,
+         prev_enabled: s.enabled,
+         prev_profile: s.profile,
++        prev_keybinds: s.keybinds.take(),
+         temp_dir,
+     }
+ }
+@@ -4630,6 +4644,7 @@ mod tests {
+             rt_smooth: Smoothing::default(),
+             mouse_smoothing_ms: 0.0,
+             look_sens: None,
++            mouse_aim: true,
+             handbrake_vk: 0x20,
+             right_stick_mouse_vk: 0x12,
+             right_stick_up: vec![b'I'],
+@@ -6420,13 +6435,52 @@ mod tests {
+         let plain = effective_bindings(&ini, None);
+         assert_eq!(b.look_sens, None);
+         assert_eq!(b.mouse_smoothing_ms, 0.0);
++        assert!(b.mouse_aim);
+         assert_eq!(look_sensitivity_of(&b, 1.7), 1.7);
+         assert_eq!(
+-            (b.look_sens, b.mouse_smoothing_ms),
+-            (plain.look_sens, plain.mouse_smoothing_ms)
++            (b.look_sens, b.mouse_smoothing_ms, b.mouse_aim),
++            (plain.look_sens, plain.mouse_smoothing_ms, plain.mouse_aim)
+         );
+     }
+ 
++    #[test]
++    fn keybinds_conf_mouse_off_hands_on_no_motion() {
++        let ini = HashMap::new();
++        let off = effective_bindings(&ini, Some(&overlay_of("Mouse = off\n", |_| 0)));
++        assert_eq!(aim_counts(&off, 18, -11), (0, 0));
++        let on = effective_bindings(&ini, Some(&overlay_of("Mouse = on\n", |_| 0)));
++        assert_eq!(aim_counts(&on, 18, -11), (18, -11));
++        assert_eq!(aim_counts(&effective_bindings(&ini, None), 18, -11), (18, -11));
++    }
++
++    #[cfg(windows)]
++    #[test]
++    fn mouse_off_in_keybinds_conf_gathers_no_raw_motion() {
++        use windows_sys::Win32::UI::WindowsAndMessaging as wm;
++
++        let _store = isolate_store_for_test("mouse-off");
++        let _mock = MockOsGuard::install();
++        let _reset = CaptureStateReset::save_and_reset(false);
++        {
++            let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
++            s.keybinds = Some(overlay_of("Mouse = off\n", |_| 0));
++            s.bindings = Arc::new(effective_bindings(&s.entries, s.keybinds.as_ref()));
++            sync_atomics(&s);
++        }
++
++        const HWND_A: usize = 0x7101;
++        let hwnd_a = HWND_A as windows_sys::Win32::Foundation::HWND;
++        assert!(handle_window_message(hwnd_a, wm::WM_LBUTTONDOWN, 1, 0));
++        assert!(owns_capture(HWND_A), "the capture is kept");
++        MockOsGuard::set_raw_mouse_delta(Some((18, -11)));
++        RAW_DX.store(0, Ordering::Relaxed);
++        RAW_DY.store(0, Ordering::Relaxed);
++
++        assert!(!handle_window_message(hwnd_a, wm::WM_INPUT, 0, 0xCAFE));
++        assert_eq!(RAW_DX.load(Ordering::Relaxed), 0);
++        assert_eq!(RAW_DY.load(Ordering::Relaxed), 0);
++    }
++
+     #[test]
+     fn keybinds_conf_locks_the_rows_it_names() {
+         let o = overlay_of("A = Space\nRightStickUp = Up\n", |_| 0);

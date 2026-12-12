@@ -1,0 +1,306 @@
+diff --git a/apps/keybinds-editor/src/conf.rs b/apps/keybinds-editor/src/conf.rs
+index 1606bf5..ef7a78d 100644
+--- a/apps/keybinds-editor/src/conf.rs
++++ b/apps/keybinds-editor/src/conf.rs
+@@ -39,11 +39,12 @@ pub const ACTIONS: [(&str, (f32, f32)); 24] = [
+ /// The one spelling each action answers to, lowercase. `Conf::load` reads
+ /// names case apart and binds `Menu` and `Start` to the same button, and
+ /// `Back` and `View`, so the editor reads a line under any of these and
+-/// shows it under the ACTIONS one.
++/// shows it under the ACTIONS one. `MouseAim` is `Mouse`'s other name.
+ fn canon(name: &str) -> String {
+     match name.to_ascii_lowercase().as_str() {
+         "menu" => "start".to_owned(),
+         "back" => "view".to_owned(),
++        "mouseaim" => "mouse".to_owned(),
+         other => other.to_owned(),
+     }
+ }
+@@ -173,6 +174,27 @@ pub fn set_option(text: &mut String, name: &str, value: &str) {
+     set_binding(text, name, &[value]);
+ }
+ 
++/// Whether the mouse aims, as larp reads `Mouse`: no line, `on` or a word
++/// it does not know leave it on; an empty value, `off`, `false`, `0` or
++/// `no` turn it off.
++pub fn aim_on(text: &str) -> bool {
++    match line_keys(text, "Mouse") {
++        None => true,
++        Some(words) => !matches!(
++            words.first().map(|w| w.to_ascii_lowercase()).as_deref(),
++            None | Some("off" | "false" | "0" | "no")
++        ),
++    }
++}
++
++/// The file's `MouseSensitivity` when larp takes it (0.01 to 2); `None`
++/// leaves the sensitivity to F10.
++pub fn sensitivity(text: &str) -> Option<f32> {
++    option(text, "MouseSensitivity")
++        .and_then(|v| v.parse::<f32>().ok())
++        .filter(|v| (0.01..=2.0).contains(v))
++}
++
+ /// Whether the file names its keys by their marks (`Layout = azerty`).
+ pub fn is_azerty(text: &str) -> bool {
+     option(text, "Layout").is_some_and(|v| {
+@@ -281,6 +303,33 @@ mod tests {
+         assert_eq!(bound_keys(&text, "A"), ["K"]);
+     }
+ 
++    #[test]
++    fn the_aim_chip_reads_mouse_as_larp_does() {
++        assert!(aim_on(""), "no line: the mouse aims");
++        for off in ["Mouse = off\n", "mouse = OFF\n", "MouseAim = 0\n", "Mouse = no\n", "Mouse =\n"] {
++            assert!(!aim_on(off), "{off:?}");
++        }
++        for on in ["Mouse = on\n", "Mouse = maybe\n"] {
++            assert!(aim_on(on), "{on:?}");
++        }
++    }
++
++    #[test]
++    fn the_speed_chip_is_f10s_without_a_line_larp_takes() {
++        assert_eq!(sensitivity(""), None);
++        assert_eq!(sensitivity("MouseSensitivity = 5\n"), None, "out of 0.01 to 2");
++        assert_eq!(sensitivity("MouseSensitivity = x\n"), None);
++        assert_eq!(sensitivity("MouseSensitivity = 0.25\n"), Some(0.25));
++    }
++
++    #[test]
++    fn a_released_sensitivity_goes_back_to_f10() {
++        let mut text = "# speed\nMouse = on\nMouseSensitivity = 0.3\nA = K\n".to_owned();
++        release(&mut text, "MouseSensitivity");
++        assert_eq!(text, "# speed\nMouse = on\nA = K\n");
++        assert_eq!(sensitivity(&text), None);
++    }
++
+     #[test]
+     fn several_keys_share_one_action_line() {
+         let mut text = "A = Enter\n".to_owned();
+diff --git a/apps/keybinds-editor/src/main.rs b/apps/keybinds-editor/src/main.rs
+index 164ff17..52cce12 100644
+--- a/apps/keybinds-editor/src/main.rs
++++ b/apps/keybinds-editor/src/main.rs
+@@ -70,8 +70,6 @@ const RIGHT_STICK: [&str; 4] = [
+     "RightStickRight",
+ ];
+ 
+-const LARP_READS_MOUSE_AIM: bool = false;
+-
+ /// The system's UI sans, from the paths each OS keeps it at. Every
+ /// candidate is tried on every OS: a missing file is a silent no, so one
+ /// list serves Windows, Linux and macOS alike. None falls back to egui's
+@@ -239,13 +237,12 @@ impl Editor {
+     }
+ 
+     fn aim_on(&self) -> bool {
+-        conf::option(&self.text, "Mouse").is_none_or(|v| v != "off")
++        conf::aim_on(&self.text)
+     }
+ 
+-    fn sensitivity(&self) -> f32 {
+-        conf::option(&self.text, "MouseSensitivity")
+-            .and_then(|v| v.parse().ok())
+-            .unwrap_or(0.1)
++    /// `MouseSensitivity`; `None` when larp takes F10's.
++    fn sensitivity(&self) -> Option<f32> {
++        conf::sensitivity(&self.text)
+     }
+ 
+     /// The mouse trail's chase, `MouseSmoothing` in milliseconds.
+@@ -985,6 +982,7 @@ impl eframe::App for Editor {
+         let mut smooth = self.mouse_smoothing();
+         let mut aim_clicked = false;
+         let mut sens_wanted = None;
++        let mut sens_released = false;
+         let mut smooth_wanted = None;
+         let mut layout_clicked = false;
+ 
+@@ -1196,18 +1194,20 @@ impl eframe::App for Editor {
+                     pos2(rs.min.x, aim_rect.max.y + 8.0),
+                     pos2(rs.max.x, aim_rect.max.y + 8.0 + h),
+                 );
+-                let mouse_rows = if LARP_READS_MOUSE_AIM { 2.0 } else { 0.0 };
+-                let smooth_top = rs.max.y + 16.0 + mouse_rows * (h + 8.0);
+-                let smooth_rect =
+-                    Rect::from_min_max(pos2(rs.min.x, smooth_top), pos2(rs.max.x, smooth_top + h));
++                let smooth_rect = Rect::from_min_max(
++                    pos2(rs.min.x, sens_rect.max.y + 8.0),
++                    pos2(rs.max.x, sens_rect.max.y + 8.0 + h),
++                );
+                 let layout_rect = Rect::from_min_max(
+                     pos2(rs.min.x, smooth_rect.max.y + 8.0),
+                     pos2(rs.max.x, smooth_rect.max.y + 8.0 + h),
+                 );
+-                let aim_resp = LARP_READS_MOUSE_AIM
+-                    .then(|| ui.interact(aim_rect, ui.id().with("aim-chip"), Sense::click()));
+-                let sens_resp = LARP_READS_MOUSE_AIM
+-                    .then(|| ui.interact(sens_rect, ui.id().with("sens-chip"), Sense::drag()));
++                let aim_resp = ui.interact(aim_rect, ui.id().with("aim-chip"), Sense::click());
++                let sens_resp = ui.interact(
++                    sens_rect,
++                    ui.id().with("sens-chip"),
++                    Sense::click_and_drag(),
++                );
+                 let smooth_resp = ui.interact(
+                     smooth_rect,
+                     ui.id().with("smooth-chip"),
+@@ -1215,14 +1215,22 @@ impl eframe::App for Editor {
+                 );
+                 let layout_resp =
+                     ui.interact(layout_rect, ui.id().with("layout-chip"), Sense::click());
+-                aim_clicked = aim_resp.as_ref().is_some_and(|r| r.clicked());
++                aim_clicked = aim_resp.clicked();
+                 layout_clicked = layout_resp.clicked();
+-                if let Some(sens_resp) = &sens_resp
+-                    && sens_resp.dragged()
+-                {
+-                    sens = (sens + sens_resp.drag_delta().x * 0.005).clamp(0.01, 2.0);
+-                    sens_wanted = Some(sens);
++                if sens_resp.dragged() {
++                    // Without a line larp takes F10's value; the drag
++                    // starts from the file's own default, 0.10.
++                    let from = sens.unwrap_or(0.1);
++                    sens = Some((from + sens_resp.drag_delta().x * 0.005).clamp(0.01, 2.0));
++                    sens_wanted = sens;
+                 }
++                // The cross, or a right click, hands the speed back to F10.
++                sens_released = sens.is_some()
++                    && (sens_resp.secondary_clicked()
++                        || (sens_resp.clicked()
++                            && sens_resp
++                                .interact_pointer_pos()
++                                .is_some_and(|p| release_rect(&sens_rect).contains(p))));
+                 if smooth_resp.dragged() {
+                     smooth = (smooth + smooth_resp.drag_delta().x * 2.0).clamp(0.0, 1000.0);
+                     smooth_wanted = Some(smooth);
+@@ -1240,49 +1248,47 @@ impl eframe::App for Editor {
+                     self.sm_centered = false;
+                     ctx.request_repaint();
+                 }
+-                let speed_text = format!("{sens:.2}");
++                // Without a line larp takes F10's sensitivity: the chip says so.
++                let speed_text = sens.map_or_else(|| "F10".to_owned(), |v| format!("{v:.2}"));
+                 let trail_text = format!("{smooth:.0} ms");
+-                for (rect, resp, label, value, value_color, gear) in [
+-                    aim_resp.as_ref().map(|resp| {
+-                        (
+-                            aim_rect,
+-                            resp,
+-                            "Mouse aim",
+-                            if aim { "on" } else { "off" },
+-                            if aim { GOLD } else { DIM },
+-                            false,
+-                        )
+-                    }),
+-                    sens_resp.as_ref().map(|resp| {
+-                        (
+-                            sens_rect,
+-                            resp,
+-                            "Drag speed",
+-                            speed_text.as_str(),
+-                            GOLD,
+-                            false,
+-                        )
+-                    }),
+-                    Some((
++                for (rect, resp, label, value, value_color, gear, cross) in [
++                    (
++                        aim_rect,
++                        &aim_resp,
++                        "Mouse aim",
++                        if aim { "on" } else { "off" },
++                        if aim { GOLD } else { DIM },
++                        false,
++                        false,
++                    ),
++                    (
++                        sens_rect,
++                        &sens_resp,
++                        "Drag speed",
++                        speed_text.as_str(),
++                        if sens.is_some() { GOLD } else { DIM },
++                        false,
++                        sens.is_some(),
++                    ),
++                    (
+                         smooth_rect,
+                         &smooth_resp,
+                         "Mouse trail",
+                         trail_text.as_str(),
+                         if smooth > 0.0 { GOLD } else { DIM },
+                         true,
+-                    )),
+-                    Some((
++                        false,
++                    ),
++                    (
+                         layout_rect,
+                         &layout_resp,
+                         "Key names",
+                         if azerty { "azerty" } else { "us" },
+                         if azerty { CYAN } else { DIM },
+                         false,
+-                    )),
+-                ]
+-                .into_iter()
+-                .flatten()
+-                {
++                        false,
++                    ),
++                ] {
+                     let hovered = resp.hovered();
+                     let fill = if hovered { CHIP_HI } else { CHIP };
+                     let edge = if hovered { EDGE_HI } else { EDGE };
+@@ -1309,6 +1315,22 @@ impl eframe::App for Editor {
+                             ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                         }
+                     }
++                    // The speed the file sets wears the buttons' cross,
++                    // which hands it back to F10; the value steps left of it.
++                    if cross {
++                        let cross_hover = resp
++                            .hover_pos()
++                            .is_some_and(|p| release_rect(&rect).contains(p));
++                        draw_cross(
++                            &painter,
++                            pos2(rect.max.x - 16.0, rect.center().y),
++                            4.0,
++                            if cross_hover { INK } else { DIM },
++                        );
++                        if cross_hover {
++                            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
++                        }
++                    }
+                     let name_x = rect.min.x + if gear { 30.0 } else { 10.0 };
+                     painter.text(
+                         pos2(name_x, rect.center().y),
+@@ -1318,14 +1340,14 @@ impl eframe::App for Editor {
+                         INK,
+                     );
+                     painter.text(
+-                        pos2(rect.max.x - 10.0, rect.center().y),
++                        pos2(rect.max.x - if cross { 30.0 } else { 10.0 }, rect.center().y),
+                         Align2::RIGHT_CENTER,
+                         value,
+                         FontId::monospace(12.5),
+                         value_color,
+                     );
+                 }
+-                if aim_resp.as_ref().is_some_and(|r| r.hovered()) {
++                if aim_resp.hovered() {
+                     ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                 }
+             }
+@@ -1405,6 +1427,10 @@ impl eframe::App for Editor {
+             conf::set_option(&mut self.text, "MouseSensitivity", &format!("{v:.2}"));
+             self.write();
+         }
++        if sens_released {
++            conf::release(&mut self.text, "MouseSensitivity");
++            self.write();
++        }
+         if let Some(v) = smooth_wanted {
+             conf::set_option(
+                 &mut self.text,
