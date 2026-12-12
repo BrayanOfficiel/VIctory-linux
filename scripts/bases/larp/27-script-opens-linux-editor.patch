@@ -1,0 +1,143 @@
+diff --git a/linux/keybinds-editor.sh b/linux/keybinds-editor.sh
+index 0775fb8..a8aa9d8 100755
+--- a/linux/keybinds-editor.sh
++++ b/linux/keybinds-editor.sh
+@@ -15,7 +15,8 @@ usage() {
+   cat <<'EOF'
+ Usage: linux/keybinds-editor.sh [options]
+ 
+-Open the keybinds.conf editor (keybinds-editor.exe) inside the Proton and the
++Open the keybinds.conf editor: the Linux one (keybinds-editor) when it is
++there, else the Windows one (keybinds-editor.exe) inside the Proton and the
+ prefix linux/run.sh uses. The file edited is LARP_KEYBINDS, else keybinds.conf
+ in the data directory (LARP_LINUX_DATA) when it exists, else keybinds.conf in
+ the larp folder: the places larp reads it from.
+@@ -57,6 +58,34 @@ case "$PROFILE" in
+     ;;
+ esac
+ 
++# The file larp reads: LARP_KEYBINDS, else the one in the data directory
++# when it exists (linux/run.sh hands that one over), else keybinds.conf in
++# the larp folder, where a running title finds a file made after it started.
++KEYBINDS_FILE="${LARP_KEYBINDS:-$LARP_LINUX_DATA/keybinds.conf}"
++if [[ -z "${LARP_KEYBINDS:-}" && ! -f "$KEYBINDS_FILE" ]]; then
++  KEYBINDS_FILE="$REPO_ROOT/keybinds.conf"
++fi
++KEYBINDS_DIR=""
++if [[ "$KEYBINDS_FILE" == /* ]]; then
++  KEYBINDS_DIR="$(dirname "$KEYBINDS_FILE")"
++  mkdir -p "$KEYBINDS_DIR"
++fi
++
++# The Linux editor, when linux/build.sh made one or the package brings one:
++# no Proton and no prefix, so it opens beside a running title. One that does
++# not start (another libc, no display) hands over to the Windows editor.
++NATIVE_EDITOR="$REPO_ROOT/target/$PROFILE/keybinds-editor"
++if [[ ! -x "$NATIVE_EDITOR" ]]; then
++  NATIVE_EDITOR="$REPO_ROOT/bin/keybinds-editor"
++fi
++if [[ -x "$NATIVE_EDITOR" ]]; then
++  printf 'Editing %s\n' "$KEYBINDS_FILE"
++  if LARP_KEYBINDS="$KEYBINDS_FILE" "$NATIVE_EDITOR"; then
++    exit 0
++  fi
++  printf 'warning: %s did not start, opening the Windows editor under Proton.\n' "$NATIVE_EDITOR" >&2
++fi
++
+ if ! command -v umu-run >/dev/null 2>&1; then
+   larp_reexec_in_nix "$REPO_ROOT" "$SCRIPT_PATH" "${ORIG_ARGS[@]}" || true
+   printf 'error: umu-run is required to open the editor under Proton.\n' >&2
+@@ -84,17 +113,7 @@ if [[ -z "$PROTON_DIR" ]]; then
+   exit 1
+ fi
+ 
+-# The file larp reads: LARP_KEYBINDS, else the one in the data directory
+-# when it exists (linux/run.sh hands that one over), else keybinds.conf in
+-# the larp folder, where a running title finds a file made after it started.
+-KEYBINDS_FILE="${LARP_KEYBINDS:-$LARP_LINUX_DATA/keybinds.conf}"
+-if [[ -z "${LARP_KEYBINDS:-}" && ! -f "$KEYBINDS_FILE" ]]; then
+-  KEYBINDS_FILE="$REPO_ROOT/keybinds.conf"
+-fi
+-KEYBINDS_DIR=""
+-if [[ "$KEYBINDS_FILE" == /* ]]; then
+-  KEYBINDS_DIR="$(dirname "$KEYBINDS_FILE")"
+-  mkdir -p "$KEYBINDS_DIR"
++if [[ -n "$KEYBINDS_DIR" ]]; then
+   export LARP_KEYBINDS
+   LARP_KEYBINDS="$(larp_to_wine_path "$KEYBINDS_FILE")"
+ fi
+diff --git a/linux/tests/keybinds-editor.sh b/linux/tests/keybinds-editor.sh
+index 1ad38e5..0892c69 100755
+--- a/linux/tests/keybinds-editor.sh
++++ b/linux/tests/keybinds-editor.sh
+@@ -1,7 +1,8 @@
+ #!/usr/bin/env bash
+-# Tests of how linux/keybinds-editor.sh starts the editor under Proton. The
+-# script runs under `env -i` with a stand-in umu-run on a private PATH that
+-# records what Proton would be handed: no Steam, Proton or display needed.
++# Tests of how linux/keybinds-editor.sh starts the editor: the Linux one when
++# it is there, else the Windows one under Proton. The script runs under
++# `env -i` with a stand-in umu-run on a private PATH that records what Proton
++# would be handed: no Steam, Proton or display needed.
+ #
+ #   ./linux/tests/keybinds-editor.sh   (exit status 0 when every case passes)
+ #
+@@ -45,22 +46,53 @@ cp "$LINUX_SRC/keybinds-editor.sh" "$LINUX_SRC/common.sh" "$REL/linux/"
+ printf 'exe\n' > "$REL/bin/keybinds-editor.exe"
+ printf 'proton\n' > "$WORK/proton/proton"
+ 
+-# verb_of <name> [VAR=value ...] : the verb umu-run was given.
+-verb_of() {
+-  local name="$1"
+-  shift
++# A second larp folder, with a Linux editor beside the Windows one. The
++# stand-in records the file it is handed and ends with $NATIVE_STATUS.
++NATIVE_REL="$WORK/native"
++mkdir -p "$NATIVE_REL/linux" "$NATIVE_REL/bin"
++cp "$LINUX_SRC/keybinds-editor.sh" "$LINUX_SRC/common.sh" "$NATIVE_REL/linux/"
++printf 'exe\n' > "$NATIVE_REL/bin/keybinds-editor.exe"
++cat > "$NATIVE_REL/bin/keybinds-editor" <<'EOF'
++#!/usr/bin/env bash
++printf '%s\n' "${LARP_KEYBINDS-<unset>}" > "$LOG/native"
++exit "${NATIVE_STATUS:-0}"
++EOF
++chmod +x "$NATIVE_REL/bin/keybinds-editor"
++
++# start <larp folder> <name> [VAR=value ...] : runs the script of that folder.
++start() {
++  local rel="$1" name="$2"
++  shift 2
+   LOG="$WORK/log-$name"
+   mkdir -p "$LOG"
+   env -i PATH="$BIN" HOME="$WORK/home" LARP_HOME="$WORK/home/larp" \
+     LARP_LINUX_CONFIG=/dev/null LARP_NO_NIX_AUTO=1 \
+     PROTONPATH="$WORK/proton" LOG="$LOG" "$@" \
+-    bash "$REL/linux/keybinds-editor.sh" > "$LOG/out" 2> "$LOG/err"
++    bash "$rel/linux/keybinds-editor.sh" > "$LOG/out" 2> "$LOG/err"
++}
++
++# verb_of <name> [VAR=value ...] : the verb umu-run was given.
++verb_of() {
++  start "$REL" "$@"
+   cat "$LOG/verb" 2>/dev/null || printf 'not started: %s\n' "$(cat "$LOG/err")"
+ }
+ 
++# started_of <name> [VAR=value ...] : what the folder with a Linux editor
++# started, the file the Linux editor was handed then the verb umu-run got.
++started_of() {
++  start "$NATIVE_REL" "$@"
++  printf 'native=%s proton=%s\n' \
++    "$(cat "$LOG/native" 2>/dev/null || printf none)" \
++    "$(cat "$LOG/verb" 2>/dev/null || printf none)"
++}
++
+ assert_eq "the editor runs at once, beside a title that holds the prefix" \
+   "run" "$(verb_of default)"
+ assert_eq "a verb the user sets is kept" \
+   "waitforexitandrun" "$(verb_of user PROTON_VERB=waitforexitandrun)"
++assert_eq "a Linux editor beside larp opens the file itself, without Proton" \
++  "native=$NATIVE_REL/keybinds.conf proton=none" "$(started_of native)"
++assert_eq "a Linux editor that does not start hands over to Proton" \
++  "native=$NATIVE_REL/keybinds.conf proton=run" "$(started_of broken NATIVE_STATUS=127)"
+ 
+ exit "$FAILED"

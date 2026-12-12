@@ -1,0 +1,96 @@
+diff --git a/devenv.nix b/devenv.nix
+index 8ac51d5..993c375 100644
+--- a/devenv.nix
++++ b/devenv.nix
+@@ -36,6 +36,7 @@
+         shellcheck -s bash "$DEVENV_ROOT"/linux/*.sh "$DEVENV_ROOT"/linux/tests/*.sh
+         "$DEVENV_ROOT/linux/tests/reexec-in-nix.sh"
+         "$DEVENV_ROOT/linux/tests/proton-selection.sh"
++        "$DEVENV_ROOT/linux/tests/keybinds-editor.sh"
+         "$DEVENV_ROOT/linux/setup.sh" --check
+       '';
+     };
+diff --git a/linux/keybinds-editor.sh b/linux/keybinds-editor.sh
+index 18b0fbf..0775fb8 100755
+--- a/linux/keybinds-editor.sh
++++ b/linux/keybinds-editor.sh
+@@ -112,4 +112,7 @@ if [[ -n "$PV_RW" ]]; then
+ fi
+ 
+ printf 'Editing %s\n' "$KEYBINDS_FILE"
++# Proton's default verb waits for the prefix to be free, so the editor would
++# wait for a running title to close: run it beside the title instead.
++export PROTON_VERB="${PROTON_VERB:-run}"
+ exec umu-run "$EDITOR_EXE"
+diff --git a/linux/tests/keybinds-editor.sh b/linux/tests/keybinds-editor.sh
+new file mode 100755
+index 0000000..1ad38e5
+--- /dev/null
++++ b/linux/tests/keybinds-editor.sh
+@@ -0,0 +1,66 @@
++#!/usr/bin/env bash
++# Tests of how linux/keybinds-editor.sh starts the editor under Proton. The
++# script runs under `env -i` with a stand-in umu-run on a private PATH that
++# records what Proton would be handed: no Steam, Proton or display needed.
++#
++#   ./linux/tests/keybinds-editor.sh   (exit status 0 when every case passes)
++#
++# LINUX_SRC=<dir with keybinds-editor.sh and common.sh> tests another copy.
++set -uo pipefail
++
++TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
++LINUX_SRC="${LINUX_SRC:-$TESTS_DIR/..}"
++
++WORK="$(cd "$(mktemp -d)" && pwd -P)"
++trap 'rm -rf "$WORK"' EXIT
++
++FAILED=0
++
++assert_eq() {
++  local what="$1" expected="$2" actual="$3"
++  if [[ "$expected" == "$actual" ]]; then
++    printf 'ok: %s\n' "$what"
++  else
++    printf 'FAIL: %s\n  expected: %s\n  actual:   %s\n' "$what" "$expected" "$actual" >&2
++    FAILED=1
++  fi
++}
++
++BIN="$WORK/bin"
++mkdir -p "$BIN"
++for tool in bash env dirname basename mkdir realpath readlink cat; do
++  path="$(command -v "$tool" 2>/dev/null || true)"
++  [[ "$path" == /* ]] && ln -s "$path" "$BIN/$tool"
++done
++# umu-run: records the verb Proton would run the editor with, unset or not.
++cat > "$BIN/umu-run" <<'EOF'
++#!/usr/bin/env bash
++printf '%s\n' "${PROTON_VERB-<unset>}" > "$LOG/verb"
++EOF
++chmod +x "$BIN/umu-run"
++
++REL="$WORK/rel"
++mkdir -p "$REL/linux" "$REL/bin" "$WORK/proton" "$WORK/home"
++cp "$LINUX_SRC/keybinds-editor.sh" "$LINUX_SRC/common.sh" "$REL/linux/"
++printf 'exe\n' > "$REL/bin/keybinds-editor.exe"
++printf 'proton\n' > "$WORK/proton/proton"
++
++# verb_of <name> [VAR=value ...] : the verb umu-run was given.
++verb_of() {
++  local name="$1"
++  shift
++  LOG="$WORK/log-$name"
++  mkdir -p "$LOG"
++  env -i PATH="$BIN" HOME="$WORK/home" LARP_HOME="$WORK/home/larp" \
++    LARP_LINUX_CONFIG=/dev/null LARP_NO_NIX_AUTO=1 \
++    PROTONPATH="$WORK/proton" LOG="$LOG" "$@" \
++    bash "$REL/linux/keybinds-editor.sh" > "$LOG/out" 2> "$LOG/err"
++  cat "$LOG/verb" 2>/dev/null || printf 'not started: %s\n' "$(cat "$LOG/err")"
++}
++
++assert_eq "the editor runs at once, beside a title that holds the prefix" \
++  "run" "$(verb_of default)"
++assert_eq "a verb the user sets is kept" \
++  "waitforexitandrun" "$(verb_of user PROTON_VERB=waitforexitandrun)"
++
++exit "$FAILED"

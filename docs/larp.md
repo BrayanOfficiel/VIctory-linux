@@ -23,7 +23,9 @@ The base is larp `8e011c6` (release `v1.3.1-linux-rc.4`). The patches are in
 | `12`, `13` | The example file's heading, and the file `linux/keybinds-editor.sh` edits |
 | `14` to `19` | The mouse settings of `keybinds.conf` act on larp. `MouseSensitivity` sets the look sensitivity, where 0.1 is larp's own (`F10` at 1.00). `Mouse = off` stops the mouse from turning the camera and keeps its buttons. `MouseSmoothing` also trails larp's direct camera. The `F10` sensitivity row says when the file holds it, and the editor shows its mouse boxes |
 | `20`, `21` | The file's reader and writer move to `larp-core`, shared by larp and the editor. The editor reads an action written twice by its last line, as larp plays it |
+| `22` | `linux/keybinds-editor.sh` opens the Windows editor while the title runs. Proton's default verb waited for the title to close |
 | `23` to `26` | The editor shows, dimmed, the keys larp plays for a button the file does not name. larp writes them to `keybinds.f10.conf` beside `keybinds.conf` |
+| `27`, `28` | A Linux build of the editor, made by `linux/build.sh` and opened by `linux/keybinds-editor.sh` without Proton. The Windows one under Proton stays as the fallback |
 
 The trigger smoothing of `keybinds.conf` applies at the wheel and at the
 controls of an aircraft only. Button prompts follow the device in use through
