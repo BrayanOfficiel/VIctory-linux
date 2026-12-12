@@ -12,10 +12,10 @@
 # replaced: an existing launcher and a saved title path are left alone.
 set -euo pipefail
 
-FULL_URL="${LARP_FULL_URL:-https://github.com/larpcity/larp/releases/download/v1.2.6-linux-rc.1/larp-v1.2.6-linux-rc.1-linux-FULL.zip}"
-FULL_SHA256="${LARP_FULL_SHA256:-902820714ee3e755c95b435b462d9be2c72b56d500942f531e4ca928d2d49d99}"
-PATCH_URL="${LARP_PATCH_URL:-https://github.com/BrayanOfficiel/VIctory-linux/releases/download/larp-v1.2.6-linux-rc.1-1/larp-v1.2.6-linux-rc.1-victory-linux-1.zip}"
-PATCH_SHA256="${LARP_PATCH_SHA256:-781efaae2da26593f4f6769ef8b8f53b6cfb62124db89efc0ac7343293a9a885}"
+FULL_URL="${LARP_FULL_URL:-https://github.com/larpcity/larp/releases/download/v1.3.1-linux-rc.4/larp-v1.3.1-linux-rc.4-linux-FULL.zip}"
+FULL_SHA256="${LARP_FULL_SHA256:-563c92d63fa9481085730c0edcd50ebd93394a82161132ee13f04791655cb1ef}"
+PATCH_URL="${LARP_PATCH_URL:-https://github.com/BrayanOfficiel/VIctory-linux/releases/download/larp-v1.3.1-linux-rc.4-1/larp-v1.3.1-linux-rc.4-victory-linux-1.zip}"
+PATCH_SHA256="${LARP_PATCH_SHA256:-e244e5c242613fbbeae3e08bd1bddfa28d307233c8fed34d12df314daf7c7dc9}"
 
 usage() {
     cat <<'USAGE'

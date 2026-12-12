@@ -33,7 +33,7 @@ carried for it.
 curl -fsSL https://raw.githubusercontent.com/BrayanOfficiel/VIctory-linux/main/scripts/install-larp.sh | bash
 ```
 
-`scripts/install-larp.sh` downloads larp's `larp-v1.2.6-linux-rc.1-linux-FULL.zip`
+`scripts/install-larp.sh` downloads larp's `larp-v1.3.1-linux-rc.4-linux-FULL.zip`
 and this repository's archive of the files the build changes, checks both
 against their SHA-256, extracts the second over the first into `~/Games/Larp`
 and runs larp's `linux/setup.sh`. It adds a launcher to the applications menu
@@ -54,7 +54,7 @@ starts it without one, and `linux/keybinds-editor.sh` opens the editor under
 the same Proton.
 
 By hand, the same result: extract larp's archive, extract this repository's
-(release `larp-v1.2.6-linux-rc.1-1`: `bin/larp.exe`, `bin/keybinds-editor.exe`,
+(release `larp-v1.3.1-linux-rc.4-1`: `bin/larp.exe`, `bin/keybinds-editor.exe`,
 `linux/` and `docs/keybinds.example.conf`) into its `Larp` folder, replacing
 files, then follow `README-LINUX.txt` there.
 
@@ -76,11 +76,19 @@ bash linux/build.sh
 ## Tested
 
 RX 6950 XT (RADV, Mesa 26.3.1), CachyOS, Proton Experimental
-`11.0-20261203b`, 2026-12-08, by the repository's owner: the title plays, a
-`keybinds.conf` made while playing is read at once, its buttons show as
-locked in `F10`, and the editor shows `F10` for the others. Not run on an
-NVIDIA card. `linux/keybinds-editor.sh` was checked with a stand-in for
-`umu-run` and not under Proton. The editor itself was run under Wine.
-`scripts/install-larp.sh` was run against both archives without `linux/setup.sh`.
-`scripts/tests/install-larp.test.sh` runs it against stand-in archives in a
-throwaway home.
+`11.0-20261203b`, 2026-12-12, by the repository's owner, at 3840x2160 with
+the Series X profile, HDR and no frame generation. The title plays, and
+`keybinds.conf` is read at start. Over 70 minutes of play the title's memory
+on the card stays between 11.2 and 12.5 GB of the card's 16 GB, at 33 to 45
+frames a second over five-minute spans. On larp 1.2.6 without patches `02`
+and `03`, on the same machine on 2026-12-09, it reached 15.3 GB and 9 frames
+a second after 50 minutes. The first start makes the pipeline cache again,
+five and a half minutes on this machine.
+
+Not run on an NVIDIA card. Not seen on this build: a `keybinds.conf` changed
+while playing, the `F10` rows, and the editor under Proton. The editor's own
+tests pass under Wine. The run used a `bin/shader-replace` folder compiled
+locally from larp's sources, where an install keeps the official one.
+`scripts/install-larp.sh` was run against both archives without
+`linux/setup.sh`. `scripts/tests/install-larp.test.sh` runs it against
+stand-in archives in a throwaway home.
