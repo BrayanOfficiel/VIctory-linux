@@ -1,0 +1,110 @@
+diff --git a/devenv.nix b/devenv.nix
+index 993c375..ca5f755 100644
+--- a/devenv.nix
++++ b/devenv.nix
+@@ -37,6 +37,7 @@
+         "$DEVENV_ROOT/linux/tests/reexec-in-nix.sh"
+         "$DEVENV_ROOT/linux/tests/proton-selection.sh"
+         "$DEVENV_ROOT/linux/tests/keybinds-editor.sh"
++        "$DEVENV_ROOT/linux/tests/upscaler-mode.sh"
+         "$DEVENV_ROOT/linux/setup.sh" --check
+       '';
+     };
+diff --git a/docs/linux.md b/docs/linux.md
+index 4b96440..b25f3f7 100644
+--- a/docs/linux.md
++++ b/docs/linux.md
+@@ -97,7 +97,7 @@ Once configured, you can start the game simply with:
+ ### NVIDIA
+ 
+ - Enables `PROTON_FORCE_NVAPI=1`, `VKD3D_FILTER_DEVICE_NAME=NVIDIA`, `DXVK_FILTER_DEVICE_NAME=NVIDIA`, and persistent NVIDIA GL/Vulkan shader caches outside the repo.
+-- Enables `LARP_UPSCALER=dlss`, `LARP_UPSCALER_SCALE=balanced`, and `LARP_REFLEX=boost` when `nvngx_dlss.dll` is present, plus `LARP_FRAME_GENERATION=2x` (`LARP_FRAME_GENERATOR=dlss`) when `nvngx_dlssg.dll` is linked.
++- Enables `LARP_UPSCALER=dlss` and `LARP_REFLEX=boost` when `nvngx_dlss.dll` is present, plus `LARP_FRAME_GENERATION=2x` (`LARP_FRAME_GENERATOR=dlss`) when `nvngx_dlssg.dll` is linked.
+ - `VKD3D_CONFIG=pipeline_library_app_cache` keeps compiled pipelines in `larp`'s own disk cache instead of duplicating them in `vkd3d-proton.cache`.
+ 
+ ### AMD
+diff --git a/linux/run.sh b/linux/run.sh
+index 121638a..7fc3996 100755
+--- a/linux/run.sh
++++ b/linux/run.sh
+@@ -230,8 +230,9 @@ case "$GPU_VENDOR" in
+ 
+     if [[ -e "$LARP_LINUX_DLSS_DIR/nvngx_dlss.dll" ]]; then
+       export LARP_DLSS_PATH="${LARP_DLSS_PATH:-$(larp_to_wine_path "$LARP_LINUX_DLSS_DIR")}"
++      # The upscaler's mode is the settings menu's (F10): one set here
++      # would be fixed there. larp's own default is performance.
+       export LARP_UPSCALER="${LARP_UPSCALER:-dlss}"
+-      export LARP_UPSCALER_SCALE="${LARP_UPSCALER_SCALE:-balanced}"
+       export LARP_REFLEX="${LARP_REFLEX:-boost}"
+       dlss_symlinks+=("$LARP_LINUX_DLSS_DIR/nvngx_dlss.dll")
+       if [[ -e "$LARP_LINUX_DLSS_DIR/nvngx_dlssg.dll" ]]; then
+@@ -270,7 +271,6 @@ case "$GPU_VENDOR" in
+     fi
+     if [[ -n "${LARP_FSR_PATH:-}" ]]; then
+       export LARP_UPSCALER="${LARP_UPSCALER:-fsr}"
+-      export LARP_UPSCALER_SCALE="${LARP_UPSCALER_SCALE:-balanced}"
+     fi
+     ;;
+ esac
+diff --git a/linux/tests/upscaler-mode.sh b/linux/tests/upscaler-mode.sh
+new file mode 100755
+index 0000000..f420180
+--- /dev/null
++++ b/linux/tests/upscaler-mode.sh
+@@ -0,0 +1,56 @@
++#!/usr/bin/env bash
++# Tests of what linux/run.sh says about the upscaler's mode. It names the
++# upscaler the machine has, and leaves the mode to the settings menu: a mode
++# in the environment is fixed in F10, so the launcher sets none of its own.
++#
++#   ./linux/tests/upscaler-mode.sh   (exit status 0 when every case passes)
++#
++# LINUX_SRC=<dir with run.sh and common.sh> tests another copy.
++set -uo pipefail
++
++TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
++LINUX_SRC="${LINUX_SRC:-$TESTS_DIR/..}"
++
++WORK="$(cd "$(mktemp -d)" && pwd -P)"
++trap 'rm -rf "$WORK"' EXIT
++
++FAILED=0
++
++assert_eq() {
++  local what="$1" expected="$2" actual="$3"
++  if [[ "$expected" == "$actual" ]]; then
++    printf 'ok: %s\n' "$what"
++  else
++    printf 'FAIL: %s\n  expected: %s\n  actual:   %s\n' "$what" "$expected" "$actual" >&2
++    FAILED=1
++  fi
++}
++
++REL="$WORK/rel"
++mkdir -p "$REL/linux" "$REL/bin" "$WORK/proton" "$WORK/home" "$WORK/dlss"
++cp "$LINUX_SRC/run.sh" "$LINUX_SRC/common.sh" "$REL/linux/"
++printf 'exe\n' > "$REL/bin/larp.exe"
++printf 'proton\n' > "$WORK/proton/proton"
++printf 'title\n' > "$WORK/title.exe"
++printf 'dll\n' > "$WORK/dlss/nvngx_dlss.dll"
++
++# said <name> [VAR=value ...] : the upscaler and the mode run.sh hands larp.
++said() {
++  local out
++  out="$(env -i PATH="$PATH" HOME="$WORK/home" LARP_HOME="$WORK/home/larp" \
++    LARP_LINUX_CONFIG=/dev/null LARP_NO_NIX_AUTO=1 \
++    PROTONPATH="$WORK/proton" "$@" \
++    bash "$REL/linux/run.sh" --print-env "$WORK/title.exe" 2>&1)"
++  printf 'upscaler=%s mode=%s\n' \
++    "$(sed -n 's/^LARP_UPSCALER: *//p' <<<"$out")" \
++    "$(sed -n 's/^LARP_UPSCALER_SCALE: *//p' <<<"$out")"
++}
++
++assert_eq "FSR on an AMD card, the mode left to F10" \
++  "upscaler=fsr mode=" "$(said LARP_LINUX_GPU=amd 'LARP_FSR_PATH=Z:\fsr')"
++assert_eq "DLSS on an NVIDIA card, the mode left to F10" \
++  "upscaler=dlss mode=" "$(said LARP_LINUX_GPU=nvidia LARP_LINUX_DLSS_DIR="$WORK/dlss")"
++assert_eq "a mode the user sets is kept" \
++  "upscaler=fsr mode=quality" "$(said LARP_LINUX_GPU=amd 'LARP_FSR_PATH=Z:\fsr' LARP_UPSCALER_SCALE=quality)"
++
++exit "$FAILED"
