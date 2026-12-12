@@ -1,8 +1,8 @@
 diff --git a/docs/controls-and-input.md b/docs/controls-and-input.md
-index 8b939f0..8927481 100644
+index 93ee1d4..dec8f9e 100644
 --- a/docs/controls-and-input.md
 +++ b/docs/controls-and-input.md
-@@ -87,7 +87,7 @@ Details:
+@@ -88,7 +88,7 @@ Details:
  - In `F10` → Controls, the rows of the actions the file names show `file` and cannot be rebound there. The profile row adds `+ keybinds.conf`.
  - Key-cap prompts show the keys read at start. An edit reaches them at the next start.
  - With `LARP_CONTROLS=pad` the file has no effect. A key bound in both files performs both actions. When the file gives an action a key that another action still holds in `controls.ini`, `play.log` warns at load and at each reload, and the `F10` row of either action names the other. Rows used only at the wheel or in the pilot's seat (handbrake, horn, radio, headlights, aircraft keys) are not reported.

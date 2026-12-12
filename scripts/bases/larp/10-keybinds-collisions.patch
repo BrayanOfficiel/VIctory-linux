@@ -1,5 +1,5 @@
 diff --git a/crates/larp-hle/src/modules/gameinput/keybinds.rs b/crates/larp-hle/src/modules/gameinput/keybinds.rs
-index 3fd5b3c..e448de9 100644
+index 6aedfe4..0294c83 100644
 --- a/crates/larp-hle/src/modules/gameinput/keybinds.rs
 +++ b/crates/larp-hle/src/modules/gameinput/keybinds.rs
 @@ -96,6 +96,41 @@ pub(super) fn notes(conf: &Conf) -> Vec<String> {
@@ -44,7 +44,7 @@ index 3fd5b3c..e448de9 100644
  #[cfg(windows)]
  fn host_scan_to_vk(scan: u32) -> u32 {
      use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VSC_TO_VK, MapVirtualKeyW};
-@@ -170,7 +205,7 @@ mod tests {
+@@ -169,7 +204,7 @@ mod tests {
  
      use larp_core::keybinds::Conf;
  
@@ -53,7 +53,7 @@ index 3fd5b3c..e448de9 100644
  
      fn azerty(scan: u32) -> u32 {
          match scan {
-@@ -232,6 +267,26 @@ mod tests {
+@@ -231,6 +266,26 @@ mod tests {
          assert!(notes(&quiet).is_empty());
      }
  
@@ -81,10 +81,10 @@ index 3fd5b3c..e448de9 100644
      fn the_watch_reads_a_new_or_changed_file_only() {
          let unique = SystemTime::now()
 diff --git a/crates/larp-hle/src/modules/gameinput/mouse.rs b/crates/larp-hle/src/modules/gameinput/mouse.rs
-index fdbab97..97bb018 100644
+index 67041d8..179f1d7 100644
 --- a/crates/larp-hle/src/modules/gameinput/mouse.rs
 +++ b/crates/larp-hle/src/modules/gameinput/mouse.rs
-@@ -1032,6 +1032,69 @@ fn effective_bindings(entries: &HashMap<String, String>, overlay: Option<&keybin
+@@ -1061,6 +1061,69 @@ fn effective_bindings(entries: &HashMap<String, String>, overlay: Option<&keybin
      b
  }
  
@@ -154,7 +154,7 @@ index fdbab97..97bb018 100644
  /// Updates `key = value` inside an INI text in place while preserving comments,
  /// sections, and unrelated lines. Removes duplicate `aliases` so old alias keys
  /// cannot shadow a newly edited value.
-@@ -1237,6 +1300,7 @@ fn store() -> &'static Mutex<LiveStore> {
+@@ -1260,6 +1323,7 @@ fn store() -> &'static Mutex<LiveStore> {
  
          let mut watch = keybinds::Watch::new(None);
          let overlay = watch.poll();
@@ -162,7 +162,7 @@ index fdbab97..97bb018 100644
          let bindings = Arc::new(effective_bindings(&custom, overlay.as_ref()));
          if lmb_melee || ads_sens != 1.0 || !bindings.walk_vks.is_empty() {
              tracing::info!(
-@@ -1469,6 +1533,17 @@ pub(crate) fn control_locked(control_key: &str) -> bool {
+@@ -1491,6 +1555,17 @@ pub(crate) fn control_locked(control_key: &str) -> bool {
      locked_by(guard.keybinds.as_ref(), control_key)
  }
  
@@ -180,24 +180,22 @@ index fdbab97..97bb018 100644
  pub(crate) fn rebind_control(control_key: &str, raw_vk: u8) -> Result<(String, PathBuf), String> {
      let meta = CONTROLS
          .iter()
-@@ -1779,10 +1854,15 @@ fn binding_key_names() -> Vec<&'static str> {
+@@ -1805,10 +1880,13 @@ fn binding_key_names() -> Vec<&'static str> {
          names.push(m.key);
          names.extend(m.aliases.iter().copied());
      }
--    names.extend(["melee", "confirm", "cancel", "pause", "map", "look_up", "look_down", "look_left", "look_right"]);
+-    names.extend(["melee", "confirm", "cancel", "pause", "map"]);
 +    names.extend(UNLISTED_BINDINGS);
      names
  }
  
 +/// The `controls.ini` keys that bind a key but have no F10 row.
-+const UNLISTED_BINDINGS: [&str; 9] = [
-+    "melee", "confirm", "cancel", "pause", "map", "look_up", "look_down", "look_left", "look_right",
-+];
++const UNLISTED_BINDINGS: [&str; 5] = ["melee", "confirm", "cancel", "pause", "map"];
 +
  /// `text` without the lines that set any of `names` (comments and the rest stay).
  fn remove_ini_keys(text: &str, names: &[&str]) -> String {
      let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
-@@ -3319,6 +3399,7 @@ fn recheck_keybinds(now_us: u64) {
+@@ -3541,6 +3619,7 @@ fn recheck_keybinds(now_us: u64) {
      KEYBINDS_NEXT_US.store(now_us + KEYBINDS_RECHECK_US, Ordering::Relaxed);
      let mut guard = store().lock().unwrap_or_else(|e| e.into_inner());
      if let Some(overlay) = guard.watch.poll() {
@@ -205,7 +203,7 @@ index fdbab97..97bb018 100644
          guard.keybinds = Some(overlay);
          guard.bindings = Arc::new(effective_bindings(&guard.entries, guard.keybinds.as_ref()));
          CONFIG_REV.fetch_add(1, Ordering::Release);
-@@ -4066,6 +4147,34 @@ mod tests {
+@@ -4562,6 +4641,34 @@ mod tests {
          }
      }
  
@@ -241,10 +239,10 @@ index fdbab97..97bb018 100644
      fn upsert_ini_key_preserves_comments_and_deduplicates_aliases() {
          let raw = "# User comment\n[Controls]\na = Shift\nsensitivity = 1.5\njump = Space\n";
 diff --git a/crates/larp-hle/src/settings/menu.rs b/crates/larp-hle/src/settings/menu.rs
-index fc897fb..671b63e 100644
+index 49eb694..69d4643 100644
 --- a/crates/larp-hle/src/settings/menu.rs
 +++ b/crates/larp-hle/src/settings/menu.rs
-@@ -1177,10 +1177,15 @@ fn show_controls(s: &State) {
+@@ -1209,10 +1209,15 @@ fn show_controls(s: &State) {
      let effect_text = if s.menu.rebind.is_some() {
          "Press any keyboard key or Mouse3/4/5 to bind. Esc cancels; Delete clears the binding.".to_owned()
      } else if let Some(ControlRow::Bind(i)) = list.get(at).copied() {
@@ -265,10 +263,10 @@ index fc897fb..671b63e 100644
          "Applies immediately and updates controls.ini. Hotkeys while captured: [ / ] adjust sensitivity."
              .to_owned()
 diff --git a/docs/controls-and-input.md b/docs/controls-and-input.md
-index d2b47be..f94b876 100644
+index 8860f37..6637cb8 100644
 --- a/docs/controls-and-input.md
 +++ b/docs/controls-and-input.md
-@@ -84,7 +84,7 @@ Details:
+@@ -85,7 +85,7 @@ Details:
  - `Mouse` and `MouseSensitivity` are ignored. The mouse settings stay in `F10` → Controls.
  - In `F10` → Controls, the rows of the actions the file names show `file` and cannot be rebound there. The profile row adds `+ keybinds.conf`.
  - Key-cap prompts show the keys read at start. An edit reaches them at the next start.

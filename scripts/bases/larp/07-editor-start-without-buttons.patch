@@ -149,10 +149,10 @@ index bf9cca8..c0be6f0 100644
                      // Unbound: the empty set, drawn - a ring with a
                      // slash, not the character, which never sits right.
 diff --git a/docs/controls-and-input.md b/docs/controls-and-input.md
-index 3b00dd4..f735fb7 100644
+index 5280474..c5abda1 100644
 --- a/docs/controls-and-input.md
 +++ b/docs/controls-and-input.md
-@@ -85,7 +85,7 @@ Details:
+@@ -86,7 +86,7 @@ Details:
  - In `F10` → Controls, the rows of the actions the file names show `file` and cannot be rebound there. The profile row adds `+ keybinds.conf`.
  - Key-cap prompts show the keys read at start. An edit reaches them at the next start.
  - With `LARP_CONTROLS=pad` the file has no effect. A key bound in both files performs both actions.

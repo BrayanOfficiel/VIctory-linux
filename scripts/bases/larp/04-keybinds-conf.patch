@@ -668,10 +668,10 @@ index 0000000..eb167a7
 +    }
 +}
 diff --git a/crates/larp-core/src/lib.rs b/crates/larp-core/src/lib.rs
-index 3d71ac7..4685988 100644
+index 22310b8..c3259d7 100644
 --- a/crates/larp-core/src/lib.rs
 +++ b/crates/larp-core/src/lib.rs
-@@ -7,6 +7,7 @@
+@@ -8,6 +8,7 @@
  
  pub mod config;
  pub mod i18n;
@@ -680,10 +680,10 @@ index 3d71ac7..4685988 100644
  pub mod pad;
  pub mod policy;
 diff --git a/crates/larp-hle/src/modules/gameinput.rs b/crates/larp-hle/src/modules/gameinput.rs
-index 4f1441a..c644148 100644
+index 6e48dec..cb4d198 100644
 --- a/crates/larp-hle/src/modules/gameinput.rs
 +++ b/crates/larp-hle/src/modules/gameinput.rs
-@@ -28,6 +28,7 @@ use crate::{HleExport, HleModule};
+@@ -26,6 +26,7 @@ use crate::{HleExport, HleModule};
  
  pub mod mouse;
  mod haptics;
@@ -693,10 +693,10 @@ index 4f1441a..c644148 100644
  mod ps5_trigger;
 diff --git a/crates/larp-hle/src/modules/gameinput/keybinds.rs b/crates/larp-hle/src/modules/gameinput/keybinds.rs
 new file mode 100644
-index 0000000..3fd5b3c
+index 0000000..6aedfe4
 --- /dev/null
 +++ b/crates/larp-hle/src/modules/gameinput/keybinds.rs
-@@ -0,0 +1,263 @@
+@@ -0,0 +1,262 @@
 +//! Ported from VIctory-linux (keybinds.conf by dapsvi, commit 73c9de1), GPL-3.0-or-later; adapted to larp, 2026-12-08.
 +
 +use std::path::{Path, PathBuf};
@@ -736,10 +736,10 @@ index 0000000..3fd5b3c
 +        C::LeftStickDown => ("move_down", &[]),
 +        C::LeftStickLeft => ("move_left", &[]),
 +        C::LeftStickRight => ("move_right", &[]),
-+        C::RightStickUp => ("look_up", &[]),
-+        C::RightStickDown => ("look_down", &[]),
-+        C::RightStickLeft => ("look_left", &[]),
-+        C::RightStickRight => ("look_right", &[]),
++        C::RightStickUp => ("right_stick_up", &[]),
++        C::RightStickDown => ("right_stick_down", &[]),
++        C::RightStickLeft => ("right_stick_left", &[]),
++        C::RightStickRight => ("right_stick_right", &[]),
 +    }
 +}
 +
@@ -809,8 +809,7 @@ index 0000000..3fd5b3c
 +/// The conf path: `LARP_KEYBINDS` first, else a `keybinds.conf` in the larp
 +/// folder, else nothing, and `controls.ini` stands.
 +pub(super) fn resolve_path() -> Option<PathBuf> {
-+    if let Some(explicit) = std::env::var_os("LARP_KEYBINDS").filter(|v| !v.is_empty()) {
-+        let path = PathBuf::from(explicit);
++    if let Some(path) = larp_core::config::env_path("LARP_KEYBINDS") {
 +        if !path.is_file() {
 +            tracing::warn!(file = %path.display(), "LARP_KEYBINDS points at no file; controls.ini stands");
 +        }
@@ -899,7 +898,7 @@ index 0000000..3fd5b3c
 +        assert_eq!(value(&entries, "pause"), Some("none"));
 +        assert_eq!(value(&entries, "map"), Some("none"));
 +        assert_eq!(value(&entries, "weapon_wheel"), Some("none"));
-+        assert_eq!(value(&entries, "look_up"), Some("Up"));
++        assert_eq!(value(&entries, "right_stick_up"), Some("Up"));
 +        assert_eq!(value(&entries, "reload"), None, "B is not named");
 +    }
 +
@@ -961,7 +960,7 @@ index 0000000..3fd5b3c
 +    }
 +}
 diff --git a/crates/larp-hle/src/modules/gameinput/mouse.rs b/crates/larp-hle/src/modules/gameinput/mouse.rs
-index f0d4076..fdbab97 100644
+index 1f00a7d..67041d8 100644
 --- a/crates/larp-hle/src/modules/gameinput/mouse.rs
 +++ b/crates/larp-hle/src/modules/gameinput/mouse.rs
 @@ -18,12 +18,15 @@
@@ -981,21 +980,17 @@ index f0d4076..fdbab97 100644
  use super::{
      A, B, DOWN, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PadState, RIGHT, RIGHT_SHOULDER, RIGHT_STICK,
      UP, VIEW, X, Y, KeyState,
-@@ -525,6 +528,13 @@ struct Bindings {
+@@ -575,6 +578,9 @@ struct Bindings {
      move_down: Vec<u8>,
      move_left: Vec<u8>,
      move_right: Vec<u8>,
-+    look_up: Vec<u8>,
-+    look_down: Vec<u8>,
-+    look_left: Vec<u8>,
-+    look_right: Vec<u8>,
 +    lt_smooth: Smoothing,
 +    rt_smooth: Smoothing,
 +    mouse_smoothing_ms: f32,
      /// Vehicle handbrake key when `keyboard_driving = 1` (default Space -> Xbox A,
      /// yielding back to Xbox X in Cinematic Camera so holding Space enables Auto Drive).
      handbrake_vk: u8,
-@@ -633,7 +643,7 @@ fn parse_vk(name: &str) -> Option<u8> {
+@@ -688,7 +694,7 @@ fn parse_vk(name: &str) -> Option<u8> {
      }
  }
  
@@ -1004,7 +999,7 @@ index f0d4076..fdbab97 100644
      if vk.is_ascii_uppercase() || vk.is_ascii_digit() {
          return (vk as char).to_string();
      }
-@@ -765,6 +775,8 @@ struct LiveStore {
+@@ -820,6 +826,8 @@ struct LiveStore {
      keyboard_driving: bool,
      enabled: bool,
      profile: Profile,
@@ -1013,9 +1008,9 @@ index f0d4076..fdbab97 100644
  }
  
  /// The places a `controls.ini` is looked for, in order: `searched` (the
-@@ -809,19 +821,20 @@ fn default_controls_save_path() -> PathBuf {
-             return PathBuf::from(trimmed);
-         }
+@@ -862,19 +870,20 @@ fn default_controls_save_path() -> PathBuf {
+     if let Some(explicit) = larp_core::config::env_path("LARP_CONTROLS_INI") {
+         return explicit;
      }
 -    if let Ok(exe) = std::env::current_exe() {
 -        if let Some(bin) = exe.parent() {
@@ -1046,21 +1041,17 @@ index f0d4076..fdbab97 100644
  }
  
  /// The walk keys: `walk` in controls.ini, else `LARP_WALK_KEY`, else none.
-@@ -964,6 +977,13 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
-         move_down: key_list(custom, &["movedown", "move_down"], b'S'),
-         move_left: key_list(custom, &["moveleft", "move_left"], b'A'),
-         move_right: key_list(custom, &["moveright", "move_right"], b'D'),
-+        look_up: key_list(custom, &["look_up"], b'I'),
-+        look_down: key_list(custom, &["look_down"], b'K'),
-+        look_left: key_list(custom, &["look_left"], b'J'),
-+        look_right: key_list(custom, &["look_right"], b'L'),
+@@ -997,6 +1006,9 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
+         move_down: key_for(&["movedown", "move_down"], b'S'),
+         move_left: key_for(&["moveleft", "move_left"], b'A'),
+         move_right: key_for(&["moveright", "move_right"], b'D'),
 +        lt_smooth: Smoothing::default(),
 +        rt_smooth: Smoothing::default(),
 +        mouse_smoothing_ms: 0.0,
          handbrake_vk: single_key(&["handbrake"], 0x20),
          right_stick_mouse_vk: single_key(&["rightstickmouse", "right_stick_mouse"], 0x12),
-         walk_vks: walk_keys(custom),
-@@ -987,6 +1007,31 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
+         right_stick_up: key_for(&["rightstickup", "right_stick_up"], b'I'),
+@@ -1024,6 +1036,31 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
      }
  }
  
@@ -1092,7 +1083,7 @@ index f0d4076..fdbab97 100644
  /// Updates `key = value` inside an INI text in place while preserving comments,
  /// sections, and unrelated lines. Removes duplicate `aliases` so old alias keys
  /// cannot shadow a newly edited value.
-@@ -1190,7 +1235,9 @@ fn store() -> &'static Mutex<LiveStore> {
+@@ -1221,7 +1258,9 @@ fn store() -> &'static Mutex<LiveStore> {
          ADS_SENS_BITS.store(ads_sens.to_bits(), Ordering::Relaxed);
          WALK_SCALE_BITS.store(walk_scale.to_bits(), Ordering::Relaxed);
  
@@ -1103,7 +1094,7 @@ index f0d4076..fdbab97 100644
          if lmb_melee || ads_sens != 1.0 || !bindings.walk_vks.is_empty() {
              tracing::info!(
                  lmb_melee,
-@@ -1232,6 +1279,8 @@ fn store() -> &'static Mutex<LiveStore> {
+@@ -1263,6 +1302,8 @@ fn store() -> &'static Mutex<LiveStore> {
              keyboard_driving,
              enabled,
              profile,
@@ -1112,7 +1103,7 @@ index f0d4076..fdbab97 100644
          };
          sync_atomics(&live);
          Mutex::new(live)
-@@ -1267,7 +1316,7 @@ fn mutate_and_save(f: impl FnOnce(&mut LiveStore)) -> Result<PathBuf, String> {
+@@ -1298,7 +1339,7 @@ fn mutate_and_save(f: impl FnOnce(&mut LiveStore)) -> Result<PathBuf, String> {
      let (path, text) = {
          let mut guard = store().lock().unwrap_or_else(|e| e.into_inner());
          f(&mut guard);
@@ -1121,7 +1112,7 @@ index f0d4076..fdbab97 100644
          sync_atomics(&guard);
          (guard.path.clone(), guard.raw_text.clone())
      };
-@@ -1376,9 +1425,10 @@ pub(crate) fn format_binding(control_key: &str) -> String {
+@@ -1406,9 +1447,10 @@ pub(crate) fn format_binding(control_key: &str) -> String {
      let Some(meta) = CONTROLS.iter().find(|m| m.key == control_key) else {
          return "(unknown)".to_owned();
      };
@@ -1133,7 +1124,7 @@ index f0d4076..fdbab97 100644
      match lookup {
          Some(raw) => {
              let trimmed = raw.trim();
-@@ -1405,11 +1455,28 @@ pub(crate) fn format_binding(control_key: &str) -> String {
+@@ -1435,11 +1477,28 @@ pub(crate) fn format_binding(control_key: &str) -> String {
      }
  }
  
@@ -1162,7 +1153,7 @@ index f0d4076..fdbab97 100644
      let vk = normalize_rebind_vk(raw_vk);
      let name = vk_name(vk);
      let path = mutate_and_save(|s| {
-@@ -1428,6 +1495,9 @@ pub(crate) fn clear_control(control_key: &str) -> Result<PathBuf, String> {
+@@ -1458,6 +1517,9 @@ pub(crate) fn clear_control(control_key: &str) -> Result<PathBuf, String> {
          .iter()
          .find(|m| m.key == control_key)
          .ok_or_else(|| format!("unknown control: {control_key}"))?;
@@ -1172,37 +1163,10 @@ index f0d4076..fdbab97 100644
      mutate_and_save(|s| {
          for &alias in meta.aliases {
              s.entries.remove(alias);
-@@ -1709,7 +1779,7 @@ fn binding_key_names() -> Vec<&'static str> {
-         names.push(m.key);
-         names.extend(m.aliases.iter().copied());
-     }
--    names.extend(["melee", "confirm", "cancel", "pause", "map"]);
-+    names.extend(["melee", "confirm", "cancel", "pause", "map", "look_up", "look_down", "look_left", "look_right"]);
-     names
+@@ -3469,8 +3531,49 @@ fn keyboard_right_stick(cfg: &Bindings, keys: &[KeyState], mb: u32, flying: bool
+     )
  }
  
-@@ -3225,19 +3295,63 @@ fn trigger_for_seat(
- /// to the unit circle. While flying, any of `I/J/K/L` claimed by a pilot-seat
- /// flight bind (e.g. `flight_pitch_down = I`) is excluded so aircraft controls
- /// do not spin the camera.
--fn ijkl_right_stick(keys: &[KeyState], flying: bool, flight: &FlightBinds) -> (f32, f32) {
--    let axis = |vk: u8| -> f32 {
--        if !(flying && flight.claims(vk)) && key_held(keys, vk) {
-+fn ijkl_right_stick(cfg: &Bindings, keys: &[KeyState], mb: u32, flying: bool) -> (f32, f32) {
-+    let axis = |vks: &[u8]| -> f32 {
-+        if vks.iter().any(|&vk| !(flying && cfg.flight.claims(vk)) && bound_vk_held(keys, mb, vk)) {
-             1.0
-         } else {
-             0.0
-         }
-     };
--    normalize_unit_circle(axis(b'L') - axis(b'J'), axis(b'I') - axis(b'K'))
-+    normalize_unit_circle(
-+        axis(&cfg.look_right) - axis(&cfg.look_left),
-+        axis(&cfg.look_up) - axis(&cfg.look_down),
-+    )
-+}
-+
 +static KEYBINDS_NEXT_US: AtomicU64 = AtomicU64::new(0);
 +const KEYBINDS_RECHECK_US: u64 = 1_000_000;
 +
@@ -1241,15 +1205,15 @@ index f0d4076..fdbab97 100644
 +        steps[0].step(lt > 0.5, now_us, &cfg.lt_smooth),
 +        steps[1].step(rt > 0.5, now_us, &cfg.rt_smooth),
 +    )
- }
- 
++}
++
  /// Builds a `PadState` from PC Mouse & Keyboard when `LARP_CONTROLS=mnk` or mouse is captured.
  pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
 +    recheck_keybinds(super::now());
      let cfg = load_config();
  
      let direct_active = crate::mousehook::active();
-@@ -3373,8 +3487,12 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
+@@ -3589,8 +3692,12 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
          Ordering::Relaxed,
      );
  
@@ -1264,16 +1228,7 @@ index f0d4076..fdbab97 100644
      let sens = camera_look_sensitivity();
      let invert_y = INVERT_Y.load(Ordering::Relaxed);
      let (left_drag, right_drag) = {
-@@ -3409,7 +3527,7 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
-     // Keyboard arrow-style fallback for right stick (I/J/K/L) normalized to unit circle
-     // so diagonal minigame sweeps stay circular instead of sqrt(2) corners.
-     if rx == 0.0 && ry == 0.0 {
--        (rx, ry) = ijkl_right_stick(keys, flying, &cfg.flight);
-+        (rx, ry) = ijkl_right_stick(&cfg, keys, mb, flying);
-     }
- 
-     if !driving && !flying && cfg.walk_vks.iter().any(|&vk| bound_vk_held(keys, mb, vk)) {
-@@ -3422,6 +3540,11 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
+@@ -3634,6 +3741,11 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
      if let Some(l) = left_drag {
          (left_x, left_y) = l;
      }
@@ -1285,35 +1240,20 @@ index f0d4076..fdbab97 100644
  
      PadState {
          buttons,
-@@ -3860,6 +3983,13 @@ mod tests {
+@@ -4365,6 +4477,9 @@ mod tests {
              move_down: vec![b'S'],
              move_left: vec![b'A'],
              move_right: vec![b'D'],
-+            look_up: vec![b'I'],
-+            look_down: vec![b'K'],
-+            look_left: vec![b'J'],
-+            look_right: vec![b'L'],
 +            lt_smooth: Smoothing::default(),
 +            rt_smooth: Smoothing::default(),
 +            mouse_smoothing_ms: 0.0,
              handbrake_vk: 0x20,
              right_stick_mouse_vk: 0x12,
-             walk_vks: Vec::new(),
-@@ -5318,10 +5448,116 @@ mod tests {
-         assert_eq!(trigger_for_seat(&[], MB_RIGHT, cfg.left_trigger_vk, MB_RIGHT, 0x02, true, &cfg.flight), 1.0);
- 
-         // I/J/K/L drive the right-stick fallback on foot, but not while claimed by flight keys.
--        assert_eq!(ijkl_right_stick(&[ks(b'I')], false, &cfg.flight), (0.0, 1.0));
--        assert_eq!(ijkl_right_stick(&[ks(b'I')], true, &cfg.flight), (0.0, 0.0));
--        assert_eq!(ijkl_right_stick(&[ks(b'J')], true, &cfg.flight), (0.0, 0.0));
--        assert_eq!(ijkl_right_stick(&[ks(b'K')], true, &cfg.flight), (0.0, 0.0));
--        assert_eq!(ijkl_right_stick(&[ks(b'L')], true, &cfg.flight), (0.0, 0.0));
-+        assert_eq!(ijkl_right_stick(&cfg, &[ks(b'I')], 0, false), (0.0, 1.0));
-+        assert_eq!(ijkl_right_stick(&cfg, &[ks(b'I')], 0, true), (0.0, 0.0));
-+        assert_eq!(ijkl_right_stick(&cfg, &[ks(b'J')], 0, true), (0.0, 0.0));
-+        assert_eq!(ijkl_right_stick(&cfg, &[ks(b'K')], 0, true), (0.0, 0.0));
-+        assert_eq!(ijkl_right_stick(&cfg, &[ks(b'L')], 0, true), (0.0, 0.0));
-+    }
+             right_stick_up: vec![b'I'],
+@@ -6005,4 +6120,110 @@ mod tests {
+         assert!(!RIGHT_STICK_MOUSE_ACTIVE.load(Ordering::Relaxed));
+         assert_eq!(*DRAG.lock().unwrap_or_else(|e| e.into_inner()), DragSticks::default());
+     }
 +
 +    fn overlay_of(text: &str, scan_to_vk: impl Fn(u32) -> u32) -> keybinds::Overlay {
 +        let (conf, _) = larp_core::keybinds::Conf::load(text);
@@ -1388,10 +1328,10 @@ index f0d4076..fdbab97 100644
 +    #[test]
 +    fn keybinds_conf_moves_the_right_stick_keys() {
 +        let b = effective_bindings(&HashMap::new(), Some(&overlay_of("RightStickUp = Up, MouseButton4\n", |_| 0)));
-+        assert_eq!(ijkl_right_stick(&b, &[ks(0x26)], 0, false), (0.0, 1.0));
-+        assert_eq!(ijkl_right_stick(&b, &[], MB_X1, false), (0.0, 1.0));
-+        assert_eq!(ijkl_right_stick(&b, &[ks(b'I')], 0, false), (0.0, 0.0), "I is free again");
-+        assert_eq!(ijkl_right_stick(&b, &[ks(b'L')], 0, false), (1.0, 0.0), "an unnamed direction keeps its key");
++        assert_eq!(keyboard_right_stick(&b, &[ks(0x26)], 0, false), (0.0, 1.0));
++        assert_eq!(keyboard_right_stick(&b, &[], MB_X1, false), (0.0, 1.0));
++        assert_eq!(keyboard_right_stick(&b, &[ks(b'I')], 0, false), (0.0, 0.0), "I is free again");
++        assert_eq!(keyboard_right_stick(&b, &[ks(b'L')], 0, false), (1.0, 0.0), "an unnamed direction keeps its key");
 +    }
 +
 +    #[test]
@@ -1419,13 +1359,13 @@ index f0d4076..fdbab97 100644
 +        assert!(lt > 0.0 && lt < 1.0 && rt > 0.0 && rt < 1.0, "{lt} {rt}");
 +        assert_eq!(smooth_triggers(&smooth, &mut steps, false, 0.0, 1.0, 70_000), (0.0, 1.0), "out of the seat");
 +        assert_eq!(smooth_triggers(&smooth, &mut steps, true, 1.0, 1.0, 80_000), (0.0, 0.0), "the pull starts over");
-     }
++    }
  }
 diff --git a/crates/larp-hle/src/settings/menu.rs b/crates/larp-hle/src/settings/menu.rs
-index 14b7db3..fc897fb 100644
+index 1ae603d..49eb694 100644
 --- a/crates/larp-hle/src/settings/menu.rs
 +++ b/crates/larp-hle/src/settings/menu.rs
-@@ -847,6 +847,9 @@ fn act_on_controls(s: &mut State, act: u32) {
+@@ -878,6 +878,9 @@ fn act_on_controls(s: &mut State, act: u32) {
                      "Fixed by LARP_CONTROLS=pad in the environment: not changed here.".to_owned(),
                  );
              }
@@ -1435,7 +1375,7 @@ index 14b7db3..fc897fb 100644
              ControlRow::Bind(control_idx) => {
                  mouse::set_capturing_rebind(true);
                  s.menu.rebind = Some(Rebind {
-@@ -1030,7 +1033,10 @@ fn control_row_info(item: ControlRow) -> (&'static str, String, &'static str, &'
+@@ -1065,7 +1068,10 @@ fn control_row_info(item: ControlRow) -> (&'static str, String, &'static str, &'
      match item {
          ControlRow::Profile => (
              "Controls profile",
@@ -1447,7 +1387,7 @@ index 14b7db3..fc897fb 100644
              "preset",
              "Classic PC is the default. Shift runs, Ctrl crouches, and middle click switches panels while Tab is held. Picking a preset replaces every binding.",
          ),
-@@ -1088,7 +1094,8 @@ fn control_row_info(item: ControlRow) -> (&'static str, String, &'static str, &'
+@@ -1120,7 +1126,8 @@ fn control_row_info(item: ControlRow) -> (&'static str, String, &'static str, &'
          ),
          ControlRow::Bind(i) => {
              let m = mouse::CONTROLS[i];
@@ -1457,7 +1397,7 @@ index 14b7db3..fc897fb 100644
          }
          ControlRow::ResetDefaults => (
              "Reset / Preset",
-@@ -1128,7 +1135,7 @@ fn show_controls(s: &State) {
+@@ -1160,7 +1167,7 @@ fn show_controls(s: &State) {
          let label_tone = if selected { Tone::Heading } else { Tone::Text };
          let mut spans = vec![span(LABEL_AT, label, label_tone)];
          let tag_tone = match tag {
@@ -1467,12 +1407,12 @@ index 14b7db3..fc897fb 100644
              _ => Tone::Now,
          };
 diff --git a/docs/controls-and-input.md b/docs/controls-and-input.md
-index f735ae1..1a9276d 100644
+index 6a8a3fd..77ba477 100644
 --- a/docs/controls-and-input.md
 +++ b/docs/controls-and-input.md
-@@ -67,6 +67,27 @@ Classic PC uses **Mouse4** for left-stick puzzles. Both drag bindings are editab
+@@ -68,6 +68,27 @@ Classic PC uses **Mouse4** for left-stick puzzles. Both drag bindings are editab
  1. Copy [`docs/controls.example.ini`](controls.example.ini) into your main **`Larp\`** folder and rename it to **`controls.ini`** (next to `options.ini`).
- 2. Edit any key or sensitivity value and restart the game.
+ 2. Edit any key or sensitivity value and restart the game. The four `right_stick_*` bindings can also be changed live in **F10 → Controls**. They act only while the mouse is idle, and only in mouse & keyboard mode (with `LARP_CONTROLS=pad` the keyboard stand-in pad keeps `I` `J` `K` `L`).
  
 +### Binding by action (`keybinds.conf`)
 +`keybinds.conf` binds keys to gamepad actions (`A`, `LB`, `LT`, `LeftStickUp`…) instead of `controls.ini` names. It is read on top of `controls.ini`: an action the file names takes the keys of its line, and every other action keeps its `controls.ini` keys. The file is optional.
@@ -1496,16 +1436,25 @@ index f735ae1..1a9276d 100644
 +The `keybinds.conf` format and its reader come from VIctory-linux, written by dapsvi (GPL-3.0-or-later).
 +
  ### Showing PC Key-Cap Button Prompts In-Game
- With `LARP_PROMPTS=auto` (the default) key caps are chosen at start when `LARP_CONTROLS=mnk` is set or no controller is connected. To force them anyway (for example with a pad plugged in), set in `Larp\bin\launch.ps1`:
+ With `LARP_PROMPTS=auto` (the default) and `LARP_CONTROLS=auto`, prompts follow the last device you used: key caps after a key, a mouse click or a deliberate mouse movement; PlayStation symbols after a DualSense/DS4; Xbox prompts after another pad. Prompts already on screen (doors, vehicle and quick-time prompts) switch as soon as you change device. With `LARP_CONTROLS=mnk` or `pad`, `auto` is chosen once at start (key caps for `mnk` or when no controller is connected). To force key caps always, set in `Larp\bin\launch.ps1`:
  ```powershell
 diff --git a/docs/environment-variables.md b/docs/environment-variables.md
-index 0717426..002c83f 100644
+index 35d81fe..751d47b 100644
 --- a/docs/environment-variables.md
 +++ b/docs/environment-variables.md
-@@ -27,6 +27,7 @@ The bundled `series-s.cmd` / `series-x.cmd` launchers clear inherited `LARP_*` v
+@@ -32,7 +32,7 @@ The bundled `series-s.cmd` and `series-x.cmd` launchers clear inherited `LARP_*`
+ 
+ The Windows NVIDIA v1.3.0 launcher ignores both files. To override a variable on that version, set it after the cleanup block in `Larp\bin\launch.ps1` and reapply the edit after updating that script. Running `larp.exe run` directly inherits the shell environment.
+ 
+-Folder and file variables (`LARP_DATA_DIR`, `LARP_CACHE_DIR`, `LARP_GAME_DIR`, `LARP_SHADER_REPLACE`, `LARP_DLSS_PATH`, `LARP_FSR_PATH`, `LARP_DITTOSR_PATH`, `LARP_STREAMLINE_DIR`, `LARP_CAPTURE`, `LARP_CONTROLS_INI`, `LARP_SDL_PATH`, `LARP_MFG_UNLOCKER_DLL`) may be quoted, as cmd keeps the quotes of `set LARP_DLSS_PATH="D:\My Games\dlss"`. The quotes and surrounding spaces are left out, and a value with nothing left counts as unset.
++Folder and file variables (`LARP_DATA_DIR`, `LARP_CACHE_DIR`, `LARP_GAME_DIR`, `LARP_SHADER_REPLACE`, `LARP_DLSS_PATH`, `LARP_FSR_PATH`, `LARP_DITTOSR_PATH`, `LARP_STREAMLINE_DIR`, `LARP_CAPTURE`, `LARP_CONTROLS_INI`, `LARP_KEYBINDS`, `LARP_SDL_PATH`, `LARP_MFG_UNLOCKER_DLL`) may be quoted, as cmd keeps the quotes of `set LARP_DLSS_PATH="D:\My Games\dlss"`. The quotes and surrounding spaces are left out, and a value with nothing left counts as unset.
+ 
+ ### Input, Mouse & DualSense
+ | Variable | Values | Default | Description |
+@@ -40,6 +40,7 @@ Folder and file variables (`LARP_DATA_DIR`, `LARP_CACHE_DIR`, `LARP_GAME_DIR`, `
  | `LARP_CONTROLS` | `auto`, `mnk`, `pad` | `auto` | `mnk` forces PC Mouse & Keyboard mode; `pad` disables Raw Input mouse capture; `auto` uses KB+M until a gamepad is used. |
  | `LARP_SDL_PATH` | Folder containing `SDL3.dll` | Folder containing `larp.exe` | Sets where the optional SDL controller backend looks for its DLL. See the [controller guide](controls-and-input.md) for SDL and native DualSense support. |
- | `LARP_CONTROLS_INI` | `<path>` | unset (searched) | Explicit `controls.ini` to load. Unset, it is searched at the Larp root and in `data\7952987A\`, beside `larp.exe`, then in the working directory. |
+ | `LARP_CONTROLS_INI` | `<path>` | unset (searched) | Explicit `controls.ini` to load (surrounding spaces and quotes are dropped). Unset, it is searched at the Larp root and in `data\7952987A\`, beside `larp.exe`, in the working directory, then in the folder of the title's `settings.ini`. |
 +| `LARP_KEYBINDS` | `<path>` | unset: `keybinds.conf` at the Larp root, if present | Action file read on top of `controls.ini` (see [Binding by action](controls-and-input.md#binding-by-action-keybindsconf)). Edits apply within a second. |
  | `LARP_MOUSE_SENS` | float (e.g. `1.0`, `1.5`) | `1.0` | Mouse look sensitivity multiplier (can also be set in `controls.ini`). |
  | `LARP_MOUSE_INVERT_Y` | `0`, `1` | `0` | Inverts vertical mouse look when `1`. |

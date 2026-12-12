@@ -8,21 +8,22 @@ releases.
 
 ## What the patches change
 
-The base is larp `e6e2350` (release `v1.2.6-linux-rc.1`). The patches are in
+The base is larp `8e011c6` (release `v1.3.1-linux-rc.4`). The patches are in
 `scripts/bases/larp/` and apply in order.
 
 | Patch | Change |
 | --- | --- |
 | `01` | larp's pull request 2307: fixes for FSR 3.1 frame generation (screen edges, the car, its shadow) |
-| `02` | Button prompts follow the device in use, keyboard or controller |
-| `03` | `keybinds.conf` is read on top of `controls.ini`. A button the file names takes its keys from the file, and its `F10` row says so. A button the file leaves out keeps `controls.ini` and `F10` |
-| `04` to `08` | The keybinds editor (`keybinds-editor.exe`), by dapsvi, ported from this repository. It starts from a file without button lines and shows `F10` for a button the file does not name |
-| `09` | A key the file gives to a button while `controls.ini` still uses it elsewhere is reported in the log and on the `F10` row |
-| `10` | The second keys that had no `F10` row have one |
-| `11`, `12` | The example file's heading, and the file `linux/keybinds-editor.sh` edits |
+| `04` | `keybinds.conf` is read on top of `controls.ini`. A button the file names takes its keys from the file, and its `F10` row says so. A button the file leaves out keeps `controls.ini` and `F10`. The right stick's keys are larp's own `right_stick_*` |
+| `05` to `09` | The keybinds editor (`keybinds-editor.exe`), by dapsvi, ported from this repository. It starts from a file without button lines and shows `F10` for a button the file does not name |
+| `10` | A key the file gives to a button while `controls.ini` still uses it elsewhere is reported in the log and on the `F10` row |
+| `11` | The second keys that had no `F10` row have one |
+| `12`, `13` | The example file's heading, and the file `linux/keybinds-editor.sh` edits |
 
 The trigger smoothing of `keybinds.conf` applies at the wheel and at the
-controls of an aircraft only.
+controls of an aircraft only. Button prompts follow the device in use through
+larp's own `LARP_PROMPTS=auto`, which replaces the patch the 1.2.6 build
+carried for it.
 
 ## Install the published build
 

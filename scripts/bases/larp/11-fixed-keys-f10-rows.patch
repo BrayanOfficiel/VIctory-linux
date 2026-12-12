@@ -1,8 +1,8 @@
 diff --git a/crates/larp-hle/src/modules/gameinput/mouse.rs b/crates/larp-hle/src/modules/gameinput/mouse.rs
-index 97bb018..08b84ad 100644
+index 179f1d7..812cc28 100644
 --- a/crates/larp-hle/src/modules/gameinput/mouse.rs
 +++ b/crates/larp-hle/src/modules/gameinput/mouse.rs
-@@ -336,6 +336,97 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
+@@ -358,6 +358,69 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
          about: "Keyboard fallback for Left Trigger (RMB always aims/brakes).",
          default_text: "Z",
      },
@@ -69,38 +69,10 @@ index 97bb018..08b84ad 100644
 +        about: "A second key for D-pad Right; it stays when the D-pad Right row is rebound.",
 +        default_text: "4",
 +    },
-+    ControlMeta {
-+        key: "look_up",
-+        aliases: &[],
-+        label: "Right stick up (keyboard)",
-+        about: "Pushes the right stick up from the keyboard, for menus and minigames.",
-+        default_text: "I",
-+    },
-+    ControlMeta {
-+        key: "look_down",
-+        aliases: &[],
-+        label: "Right stick down (keyboard)",
-+        about: "Pushes the right stick down from the keyboard, for menus and minigames.",
-+        default_text: "K",
-+    },
-+    ControlMeta {
-+        key: "look_left",
-+        aliases: &[],
-+        label: "Right stick left (keyboard)",
-+        about: "Pushes the right stick left from the keyboard, for menus and minigames.",
-+        default_text: "J",
-+    },
-+    ControlMeta {
-+        key: "look_right",
-+        aliases: &[],
-+        label: "Right stick right (keyboard)",
-+        about: "Pushes the right stick right from the keyboard, for menus and minigames.",
-+        default_text: "L",
-+    },
      ControlMeta {
          key: "handbrake",
          aliases: &[],
-@@ -935,16 +1026,16 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
+@@ -964,16 +1027,16 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
      push_bind(&["dpaddown", "dpad_down"], 0x28, DOWN);
      push_bind(&["dpadleft", "dpad_left"], 0x25, LEFT);
      push_bind(&["dpadright", "dpad_right"], 0x27, RIGHT);
@@ -121,7 +93,7 @@ index 97bb018..08b84ad 100644
  
      let single_key = |names: &[&str], default: u8| -> u8 {
          for &name in names {
-@@ -1040,8 +1131,7 @@ fn seat_only(key: &str) -> bool {
+@@ -1069,8 +1132,7 @@ fn seat_only(key: &str) -> bool {
  
  /// The keys `keybinds.conf` brings into a second action through
  /// `controls.ini` (see `keybinds::collisions`). Each F10 row holds its keys
@@ -131,7 +103,7 @@ index 97bb018..08b84ad 100644
  fn keybinds_collisions(
      entries: &HashMap<String, String>,
      overlay: &[(&'static str, String)],
-@@ -1052,7 +1142,7 @@ fn keybinds_collisions(
+@@ -1081,7 +1143,7 @@ fn keybinds_collisions(
              .map(normalize_rebind_vk)
              .collect()
      };
@@ -140,7 +112,7 @@ index 97bb018..08b84ad 100644
          .iter()
          .filter(|m| !seat_only(m.key))
          .map(|m| {
-@@ -1068,11 +1158,6 @@ fn keybinds_collisions(
+@@ -1097,11 +1159,6 @@ fn keybinds_collisions(
              (m.key, held)
          })
          .collect();
@@ -152,7 +124,7 @@ index 97bb018..08b84ad 100644
      let overlay: Vec<(&'static str, Vec<u8>)> = overlay.iter().map(|(e, v)| (*e, keys(v))).collect();
      keybinds::collisions(&ini, &overlay)
  }
-@@ -1854,15 +1939,9 @@ fn binding_key_names() -> Vec<&'static str> {
+@@ -1880,13 +1937,9 @@ fn binding_key_names() -> Vec<&'static str> {
          names.push(m.key);
          names.extend(m.aliases.iter().copied());
      }
@@ -161,14 +133,12 @@ index 97bb018..08b84ad 100644
  }
  
 -/// The `controls.ini` keys that bind a key but have no F10 row.
--const UNLISTED_BINDINGS: [&str; 9] = [
--    "melee", "confirm", "cancel", "pause", "map", "look_up", "look_down", "look_left", "look_right",
--];
+-const UNLISTED_BINDINGS: [&str; 5] = ["melee", "confirm", "cancel", "pause", "map"];
 -
  /// `text` without the lines that set any of `names` (comments and the rest stay).
  fn remove_ini_keys(text: &str, names: &[&str]) -> String {
      let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
-@@ -4175,6 +4254,54 @@ mod tests {
+@@ -4669,6 +4722,50 @@ mod tests {
          );
      }
  
@@ -180,10 +150,6 @@ index 97bb018..08b84ad 100644
 +            ("cancel", "Backspace"),
 +            ("pause", "P"),
 +            ("map", "M"),
-+            ("look_up", "I"),
-+            ("look_down", "K"),
-+            ("look_left", "J"),
-+            ("look_right", "L"),
 +            ("dpad_up_alt", "1"),
 +            ("dpad_down_alt", "2"),
 +            ("dpad_left_alt", "3"),
@@ -216,7 +182,7 @@ index 97bb018..08b84ad 100644
 +        let clash = |key, to, also| keybinds::Collision { key, to, also };
 +        assert_eq!(
 +            keybinds_collisions(&default_controls(), &overlay),
-+            [clash(b'K', "sprint", "look_down"), clash(b'1', "reload", "dpad_up_alt")],
++            [clash(b'K', "sprint", "right_stick_down"), clash(b'1', "reload", "dpad_up_alt")],
 +        );
 +    }
 +
@@ -224,14 +190,14 @@ index 97bb018..08b84ad 100644
      fn upsert_ini_key_preserves_comments_and_deduplicates_aliases() {
          let raw = "# User comment\n[Controls]\na = Shift\nsensitivity = 1.5\njump = Space\n";
 diff --git a/docs/controls-and-input.md b/docs/controls-and-input.md
-index f94b876..8b939f0 100644
+index 6637cb8..93ee1d4 100644
 --- a/docs/controls-and-input.md
 +++ b/docs/controls-and-input.md
-@@ -67,6 +67,8 @@ Classic PC uses **Mouse4** for left-stick puzzles. Both drag bindings are editab
+@@ -68,6 +68,8 @@ Classic PC uses **Mouse4** for left-stick puzzles. Both drag bindings are editab
  1. Copy [`docs/controls.example.ini`](controls.example.ini) into your main **`Larp\`** folder and rename it to **`controls.ini`** (next to `options.ini`).
- 2. Edit any key or sensitivity value and restart the game.
+ 2. Edit any key or sensitivity value and restart the game. The four `right_stick_*` bindings can also be changed live in **F10 → Controls**. They act only while the mouse is idle, and only in mouse & keyboard mode (with `LARP_CONTROLS=pad` the keyboard stand-in pad keeps `I` `J` `K` `L`).
  
-+The second keys that used to be fixed are rows of `F10` → Controls too, and `controls.ini` names: `confirm` (Enter), `cancel` (Backspace), `pause` (P), `map` (M), `melee` (none), the right stick on `look_up`, `look_down`, `look_left`, `look_right` (I, K, J, L) and the d-pad on `dpad_up_alt`, `dpad_down_alt`, `dpad_left_alt`, `dpad_right_alt` (1 to 4).
++The second keys that used to be fixed are rows of `F10` → Controls too, and `controls.ini` names: `confirm` (Enter), `cancel` (Backspace), `pause` (P), `map` (M), `melee` (none) and the d-pad on `dpad_up_alt`, `dpad_down_alt`, `dpad_left_alt`, `dpad_right_alt` (1 to 4).
 +
  ### Binding by action (`keybinds.conf`)
  `keybinds.conf` binds keys to gamepad actions (`A`, `LB`, `LT`, `LeftStickUp`…) instead of `controls.ini` names. It is read on top of `controls.ini`: an action the file names takes the keys of its line, and every other action keeps its `controls.ini` keys. The file is optional.

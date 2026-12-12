@@ -1,8 +1,8 @@
 diff --git a/docs/controls-and-input.md b/docs/controls-and-input.md
-index 1a9276d..3b00dd4 100644
+index 77ba477..5280474 100644
 --- a/docs/controls-and-input.md
 +++ b/docs/controls-and-input.md
-@@ -85,6 +85,7 @@ Details:
+@@ -86,6 +86,7 @@ Details:
  - In `F10` → Controls, the rows of the actions the file names show `file` and cannot be rebound there. The profile row adds `+ keybinds.conf`.
  - Key-cap prompts show the keys read at start. An edit reaches them at the next start.
  - With `LARP_CONTROLS=pad` the file has no effect. A key bound in both files performs both actions.
@@ -170,7 +170,7 @@ index 0000000..871dea4
 +printf 'Editing %s\n' "$KEYBINDS_FILE"
 +exec umu-run "$EDITOR_EXE"
 diff --git a/linux/run.sh b/linux/run.sh
-index 0b58917..3102cf8 100755
+index 394b708..121638a 100755
 --- a/linux/run.sh
 +++ b/linux/run.sh
 @@ -205,6 +205,12 @@ if [[ -d "$SHADER_REPLACE_DIR" && -z "${LARP_SHADER_REPLACE:-}" ]]; then
