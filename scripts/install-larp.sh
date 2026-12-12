@@ -14,8 +14,8 @@ set -euo pipefail
 
 FULL_URL="${LARP_FULL_URL:-https://github.com/larpcity/larp/releases/download/v1.3.1-linux-rc.4/larp-v1.3.1-linux-rc.4-linux-FULL.zip}"
 FULL_SHA256="${LARP_FULL_SHA256:-563c92d63fa9481085730c0edcd50ebd93394a82161132ee13f04791655cb1ef}"
-PATCH_URL="${LARP_PATCH_URL:-https://github.com/BrayanOfficiel/VIctory-linux/releases/download/larp-v1.3.1-linux-rc.4-1/larp-v1.3.1-linux-rc.4-victory-linux-1.zip}"
-PATCH_SHA256="${LARP_PATCH_SHA256:-e244e5c242613fbbeae3e08bd1bddfa28d307233c8fed34d12df314daf7c7dc9}"
+PATCH_URL="${LARP_PATCH_URL:-https://github.com/BrayanOfficiel/VIctory-linux/releases/download/larp-v1.3.1-linux-rc.4-2/larp-v1.3.1-linux-rc.4-victory-linux-2.zip}"
+PATCH_SHA256="${LARP_PATCH_SHA256:-2763340f95a34e8cfd6bfbc226290427f428b583acf842ac2c6837a71b3141e3}"
 
 usage() {
     cat <<'USAGE'

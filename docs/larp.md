@@ -55,12 +55,15 @@ To pass options, download the script and run it, or end the line above with
 `bash -s -- --game /path/to/the/title`.
 
 The launcher needs the title's path saved. `linux/run.sh /path/to/the/title`
-starts it without one, and `linux/keybinds-editor.sh` opens the editor under
-the same Proton.
+starts it without one, and `linux/keybinds-editor.sh` opens the editor: the
+Linux one in `bin/keybinds-editor`, which needs no Proton and opens while the
+title runs, or the Windows one under the same Proton if that one does not
+start.
 
 By hand, the same result: extract larp's archive, extract this repository's
-(release `larp-v1.3.1-linux-rc.4-1`: `bin/larp.exe`, `bin/keybinds-editor.exe`,
-`linux/` and `docs/keybinds.example.conf`) into its `Larp` folder, replacing
+(release `larp-v1.3.1-linux-rc.4-2`: `bin/larp.exe`, `bin/keybinds-editor.exe`,
+`bin/keybinds-editor`, `linux/` and `docs/keybinds.example.conf`) into its
+`Larp` folder, replacing
 files, then follow `README-LINUX.txt` there.
 
 ## Build it
@@ -97,3 +100,21 @@ locally from larp's sources, where an install keeps the official one.
 `scripts/install-larp.sh` was run against both archives without
 `linux/setup.sh`. `scripts/tests/install-larp.test.sh` runs it against
 stand-in archives in a throwaway home.
+
+Patches `14` to `28` (release `larp-v1.3.1-linux-rc.4-2`, 2026-12-12) were
+published before a run in the title. On the same machine, by the
+repository's owner: larp's tests under Wine pass (`larp-core` 75,
+`keybinds-editor` 27, `larp-hle` 469 with the one failure that needs NTFS),
+`linux/tests/keybinds-editor.sh` passes, and `linux/build.sh` builds the
+three programs. The Linux editor was opened by the package's
+`linux/keybinds-editor.sh` in a headless gamescope: it shows the keys of the
+buttons the file leaves out, and a click on a box followed by a key writes
+the line. The Windows editor under Proton Experimental opened beside another
+program holding the prefix once the script set Proton's verb, with an editor
+as that other program and not the title.
+
+Not seen for these patches: the mouse settings while playing, the `F10`
+sensitivity row, `keybinds.f10.conf` written by a running title, the Linux
+editor on a real desktop, on an NVIDIA card or on another distribution (it
+is linked against CachyOS's libraries, and the script falls back to the
+Windows editor if it does not start).
