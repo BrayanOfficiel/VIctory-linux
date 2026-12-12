@@ -1,0 +1,268 @@
+diff --git a/crates/larp-hle/src/modules/gameinput/keybinds.rs b/crates/larp-hle/src/modules/gameinput/keybinds.rs
+index 5ec68e3..3e19ee3 100644
+--- a/crates/larp-hle/src/modules/gameinput/keybinds.rs
++++ b/crates/larp-hle/src/modules/gameinput/keybinds.rs
+@@ -3,7 +3,7 @@
+ use std::path::{Path, PathBuf};
+ use std::time::SystemTime;
+ 
+-use larp_core::keybinds::{Conf, vk_at_place};
++use larp_core::keybinds::{Conf, action_name, key_name, place_of_vk, vk_at_place};
+ use larp_core::keybinds_text;
+ use larp_core::pad::PadControl;
+ 
+@@ -69,6 +69,58 @@ pub(super) fn overlay_entries(
+     out
+ }
+ 
++/// What `controls.ini` gives each button, as a file line would say it: the
++/// keys of the button's own F10 row (`row_keys`), then those of the rows its
++/// line also replaces, each once, as US places. A trigger reads one key, the
++/// first. A key at no place the file can name is left out.
++pub(super) fn ini_side(
++    row_keys: impl Fn(&'static str) -> Vec<u8>,
++    scan_to_vk: impl Fn(u32) -> u32,
++) -> Vec<(PadControl, Vec<u8>)> {
++    PadControl::ALL
++        .iter()
++        .map(|&control| {
++            let (own, also) = target(control);
++            let mut vks: Vec<u8> = std::iter::once(own)
++                .chain(also.iter().copied())
++                .flat_map(&row_keys)
++                .collect();
++            if matches!(control, PadControl::LeftTrigger | PadControl::RightTrigger) {
++                vks.truncate(1);
++            }
++            let mut places: Vec<u8> = Vec::new();
++            for place in vks
++                .into_iter()
++                .filter_map(|vk| place_of_vk(vk, &scan_to_vk))
++            {
++                if !places.contains(&place) {
++                    places.push(place);
++                }
++            }
++            (control, places)
++        })
++        .collect()
++}
++
++/// [`ini_side`] written in `keybinds.conf`'s words, one line per button, for
++/// the editor to show the buttons the file leaves to `controls.ini`.
++pub(super) fn ini_side_text(side: &[(PadControl, Vec<u8>)]) -> String {
++    let mut out = String::from(
++        "# Written by larp, never read by it: the keys controls.ini gives each\n\
++         # button, which the keybinds editor shows for a button keybinds.conf\n\
++         # leaves alone. Edit keybinds.conf, not this file.\n",
++    );
++    for (control, places) in side {
++        let keys: Vec<String> = places.iter().map(|&p| key_name(p)).collect();
++        out.push_str(&format!(
++            "{} = {}\n",
++            action_name(*control),
++            keys.join(", ")
++        ));
++    }
++    out
++}
++
+ pub(super) fn notes(conf: &Conf) -> Vec<String> {
+     const OWN_KEYS: [u8; 6] = [0x79, 0x78, 0x74, 0x77, 0xDB, 0xDD];
+     let mut out = Vec::new();
+diff --git a/crates/larp-hle/src/modules/gameinput/mouse.rs b/crates/larp-hle/src/modules/gameinput/mouse.rs
+index 5c25e58..bca5b0f 100644
+--- a/crates/larp-hle/src/modules/gameinput/mouse.rs
++++ b/crates/larp-hle/src/modules/gameinput/mouse.rs
+@@ -1146,32 +1146,38 @@ fn keybinds_collisions(
+     entries: &HashMap<String, String>,
+     overlay: &[(&'static str, String)],
+ ) -> Vec<keybinds::Collision> {
+-    let keys = |text: &str| -> Vec<u8> {
+-        text.split(',')
+-            .filter_map(|p| parse_vk(p.trim()))
+-            .map(normalize_rebind_vk)
+-            .collect()
+-    };
++    let hands = |vks: Vec<u8>| -> Vec<u8> { vks.into_iter().map(normalize_rebind_vk).collect() };
+     let ini: Vec<(&'static str, Vec<u8>)> = CONTROLS
+         .iter()
+         .filter(|m| !seat_only(m.key))
+-        .map(|m| {
+-            let raw = std::iter::once(m.key)
+-                .chain(m.aliases.iter().copied())
+-                .find_map(|k| entries.get(k))
+-                .map(|v| v.trim());
+-            let held = match raw {
+-                Some(v) if v.eq_ignore_ascii_case("none") || v.eq_ignore_ascii_case("unbound") => Vec::new(),
+-                Some(v) if !keys(v).is_empty() => keys(v),
+-                _ => keys(m.default_text),
+-            };
+-            (m.key, held)
+-        })
++        .map(|m| (m.key, hands(row_keys(entries, m.key))))
+         .collect();
+-    let overlay: Vec<(&'static str, Vec<u8>)> = overlay.iter().map(|(e, v)| (*e, keys(v))).collect();
++    let overlay: Vec<(&'static str, Vec<u8>)> = overlay.iter().map(|(e, v)| (*e, hands(listed_keys(v)))).collect();
+     keybinds::collisions(&ini, &overlay)
+ }
+ 
++/// The keys a `controls.ini` value lists, the ones larp cannot read left out.
++fn listed_keys(text: &str) -> Vec<u8> {
++    text.split(',').filter_map(|p| parse_vk(p.trim())).collect()
++}
++
++/// The keys `controls.ini` gives the F10 row `key`: its line or an alias's,
++/// `none` for no key, else the row's default.
++fn row_keys(entries: &HashMap<String, String>, key: &str) -> Vec<u8> {
++    let Some(m) = CONTROLS.iter().find(|m| m.key == key) else {
++        return Vec::new();
++    };
++    let raw = std::iter::once(m.key)
++        .chain(m.aliases.iter().copied())
++        .find_map(|k| entries.get(k))
++        .map(|v| v.trim());
++    match raw {
++        Some(v) if v.eq_ignore_ascii_case("none") || v.eq_ignore_ascii_case("unbound") => Vec::new(),
++        Some(v) if !listed_keys(v).is_empty() => listed_keys(v),
++        _ => listed_keys(m.default_text),
++    }
++}
++
+ /// One collision as the log and F10 tell it.
+ fn collision_text(c: &keybinds::Collision) -> String {
+     let label = |entry: &'static str| CONTROLS.iter().find(|m| m.key == entry).map_or(entry, |m| m.label);
+@@ -4012,6 +4018,7 @@ pub(crate) fn isolate_store_for_test(tag: &str) -> StoreTestGuard {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    use larp_core::pad::PadControl;
+ 
+     #[test]
+     #[cfg(windows)]
+@@ -6555,6 +6562,125 @@ mod tests {
+         assert!(lt > 0.0 && lt < 1.0, "{lt}");
+     }
+ 
++    fn us_host(_: u32) -> u32 {
++        0
++    }
++
++    /// An AZERTY host as far as the four swapped letters go.
++    fn azerty_host(scan: u32) -> u32 {
++        match scan {
++            0x10 => u32::from(b'A'),
++            0x11 => u32::from(b'Z'),
++            0x1E => u32::from(b'Q'),
++            0x2C => u32::from(b'W'),
++            _ => 0,
++        }
++    }
++
++    fn ini_side_of(entries: &HashMap<String, String>, scan_to_vk: fn(u32) -> u32) -> Vec<(PadControl, Vec<u8>)> {
++        keybinds::ini_side(|key| row_keys(entries, key), scan_to_vk)
++    }
++
++    fn side_keys(side: &[(PadControl, Vec<u8>)], control: PadControl) -> Vec<u8> {
++        side.iter().find(|(c, _)| *c == control).map(|(_, k)| k.clone()).unwrap_or_else(|| panic!("no {control:?} line"))
++    }
++
++    /// What the keys play, whatever their order and repeats.
++    fn played(mut b: Bindings) -> Bindings {
++        b.buttons.sort_unstable();
++        b.buttons.dedup();
++        b
++    }
++
++    fn mixed_controls() -> HashMap<String, String> {
++        parse_ini_text(
++            "sprint = none\nconfirm = Enter, Mouse1\njump = Space, B\nmelee = Mouse3\ncrouch = LShift\n\
++             cover = Mouse4\nmenu = Num5, Esc\npause = P\nmap = M\nview = Q, Grave\nmove_up = Z\n\
++             move_left = A\naim_key = Mouse2, Z\nshoot_key = nonsense\ndpad_up = none\nright_stick_up = Up\n",
++        )
++    }
++
++    #[test]
++    fn the_ini_side_written_down_as_the_file_changes_nothing() {
++        for (name, entries) in [("classic", default_controls()), ("empty", HashMap::new()), ("mixed", mixed_controls())] {
++            for host in [us_host as fn(u32) -> u32, azerty_host] {
++                let text = keybinds::ini_side_text(&ini_side_of(&entries, host));
++                let file = overlay_of(&text, host);
++                assert_eq!(file.conf.binds.len(), PadControl::ALL.len(), "every button:\n{text}");
++                assert_eq!(
++                    played(effective_bindings(&entries, Some(&file))),
++                    played(effective_bindings(&entries, None)),
++                    "{name}:\n{text}"
++                );
++            }
++        }
++    }
++
++    #[test]
++    fn the_ini_side_spells_a_button_with_its_extra_rows() {
++        let side = ini_side_of(&default_controls(), us_host);
++        assert_eq!(side.len(), PadControl::ALL.len());
++        assert_eq!(side_keys(&side, PadControl::A), [0x20, 0x0D], "sprint, then confirm");
++        assert_eq!(side_keys(&side, PadControl::B), [0x11, 0x08], "reload, then cancel");
++        assert_eq!(side_keys(&side, PadControl::X), [b'B'], "melee holds nothing");
++        assert_eq!(side_keys(&side, PadControl::Menu), [0x1B, b'P'], "map holds nothing");
++        let mixed = ini_side_of(&mixed_controls(), azerty_host);
++        assert_eq!(side_keys(&mixed, PadControl::A), [0x0D, 0x01]);
++        assert_eq!(side_keys(&mixed, PadControl::X), [0x20, b'B', 0x04]);
++        assert_eq!(side_keys(&mixed, PadControl::Menu), [0x65, 0x1B, b'P', b'M']);
++        assert_eq!(side_keys(&mixed, PadControl::LeftStickUp), [b'W'], "the marked Z at the US W place");
++    }
++
++    #[test]
++    fn the_dpad_shows_its_own_row_only() {
++        let side = ini_side_of(&HashMap::new(), us_host);
++        assert_eq!(side_keys(&side, PadControl::Up), [0x26], "not the second key, 1");
++        assert_eq!(side_keys(&side, PadControl::Right), [0x27], "neither interact nor 4");
++    }
++
++    #[test]
++    fn a_trigger_shows_its_first_key_and_an_unbound_row_an_empty_line() {
++        let side = ini_side_of(&mixed_controls(), us_host);
++        assert_eq!(side_keys(&side, PadControl::LeftTrigger), [0x02]);
++        assert_eq!(side_keys(&side, PadControl::RightTrigger), [b'X'], "nonsense reads as the default");
++        assert_eq!(side_keys(&side, PadControl::Up), Vec::<u8>::new());
++        let text = keybinds::ini_side_text(&side);
++        assert!(text.lines().any(|l| l.trim_end() == "Up ="), "{text}");
++    }
++
++    #[test]
++    fn a_key_the_file_cannot_name_is_left_out() {
++        let full_azerty = |scan: u32| match scan {
++            0x27 => u32::from(b'M'),
++            0x32 => 0xBC,
++            other => azerty_host(other),
++        };
++        let side = keybinds::ini_side(|key| row_keys(&default_controls(), key), full_azerty);
++        assert_eq!(side_keys(&side, PadControl::View), [b'V'], "the marked M has no letter place");
++    }
++
++    #[test]
++    fn the_shipped_example_spells_what_the_classic_profile_plays() {
++        let (example, _) = larp_core::keybinds::Conf::load(include_str!("../../../../../docs/keybinds.example.conf"));
++        let side = ini_side_of(&default_controls(), us_host);
++        for &control in PadControl::ALL {
++            assert_eq!(side_keys(&example.binds, control), side_keys(&side, control), "{control:?}");
++        }
++    }
++
++    #[test]
++    fn the_ini_side_text_reads_back_without_warnings() {
++        for entries in [default_controls(), HashMap::new(), mixed_controls()] {
++            let side = ini_side_of(&entries, azerty_host);
++            assert_eq!(side.len(), PadControl::ALL.len());
++            let text = keybinds::ini_side_text(&side);
++            let (conf, warns) = larp_core::keybinds::Conf::load(&text);
++            assert!(warns.is_empty(), "{warns:?}\n{text}");
++            assert_eq!(conf.binds, side, "{text}");
++            assert_eq!(conf.layout, larp_core::keybinds::Layout::Us, "places, US spelling");
++        }
++    }
++
+     #[test]
+     fn keybinds_conf_smooths_triggers_at_the_controls_only() {
+         let mut smooth = default_bindings();

@@ -1,0 +1,173 @@
+diff --git a/crates/larp-core/src/keybinds_text.rs b/crates/larp-core/src/keybinds_text.rs
+index 59004b5..6305790 100644
+--- a/crates/larp-core/src/keybinds_text.rs
++++ b/crates/larp-core/src/keybinds_text.rs
+@@ -125,11 +125,18 @@ pub fn conf_path(env: Option<PathBuf>, exe: Option<&Path>) -> Option<PathBuf> {
+     Some(larp.join("keybinds.conf"))
+ }
+ 
++/// The file larp writes beside `conf` for the editor: what `controls.ini`
++/// gives each button (`keybinds.f10.conf` beside `keybinds.conf`).
++#[must_use]
++pub fn side_path(conf: &Path) -> PathBuf {
++    conf.with_extension("f10.conf")
++}
++
+ #[cfg(test)]
+ mod tests {
+     use std::path::{Path, PathBuf};
+ 
+-    use super::{conf_path, remove, save, set, values};
++    use super::{conf_path, remove, save, set, side_path, values};
+     use crate::keybinds::{Conf, action_name};
+     use crate::pad::PadControl;
+ 
+@@ -259,6 +266,16 @@ mod tests {
+         assert_eq!(conf_path(None, None), None);
+     }
+ 
++    #[test]
++    fn the_side_file_sits_beside_the_conf() {
++        let dir = Path::new("games").join("Larp");
++        assert_eq!(
++            side_path(&dir.join("keybinds.conf")),
++            dir.join("keybinds.f10.conf")
++        );
++        assert_eq!(side_path(&dir.join("mine.conf")), dir.join("mine.f10.conf"));
++    }
++
+     #[test]
+     fn a_save_replaces_the_file_and_leaves_nothing_beside_it() {
+         let dir = std::env::temp_dir().join(format!("larp-keybinds-text-{}", std::process::id()));
+diff --git a/crates/larp-hle/src/modules/gameinput/keybinds.rs b/crates/larp-hle/src/modules/gameinput/keybinds.rs
+index 3e19ee3..22c9aa3 100644
+--- a/crates/larp-hle/src/modules/gameinput/keybinds.rs
++++ b/crates/larp-hle/src/modules/gameinput/keybinds.rs
+@@ -176,6 +176,52 @@ pub(super) fn collisions(
+     out
+ }
+ 
++/// Writes `text` to `path` unless `last` (or, at the first call, the file
++/// on disk) already holds it; true when it wrote.
++pub(super) fn publish(path: &Path, text: &str, last: &mut Option<String>) -> std::io::Result<bool> {
++    if last.is_none() {
++        *last = std::fs::read_to_string(path).ok();
++    }
++    if last.as_deref() == Some(text) {
++        return Ok(false);
++    }
++    *last = None;
++    keybinds_text::save(path, text)?;
++    *last = Some(text.to_owned());
++    Ok(true)
++}
++
++/// Where larp writes [`ini_side`] for the editor: beside the
++/// `keybinds.conf` it reads, or would read once the file exists.
++pub(super) fn write_path() -> Option<PathBuf> {
++    let conf = keybinds_text::conf_path(
++        larp_core::config::env_path("LARP_KEYBINDS"),
++        std::env::current_exe().ok().as_deref(),
++    )?;
++    Some(keybinds_text::side_path(&conf))
++}
++
++/// Writes what `controls.ini` gives each button (`row_keys`, see
++/// [`ini_side`]) beside `keybinds.conf`, when it changed since the last
++/// write. A failure is only logged at debug level: the editor then falls
++/// back to the example's keys. Tests write nothing.
++pub(super) fn publish_ini_side(row_keys: impl Fn(&'static str) -> Vec<u8>) {
++    static LAST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
++    if cfg!(test) {
++        return;
++    }
++    let Some(path) = write_path() else {
++        return;
++    };
++    let text = ini_side_text(&ini_side(row_keys, host_scan_to_vk));
++    let mut last = LAST
++        .lock()
++        .unwrap_or_else(std::sync::PoisonError::into_inner);
++    if let Err(e) = publish(&path, &text, &mut last) {
++        tracing::debug!(file = %path.display(), "keybinds: could not write what controls.ini binds: {e}");
++    }
++}
++
+ #[cfg(windows)]
+ fn host_scan_to_vk(scan: u32) -> u32 {
+     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VSC_TO_VK, MapVirtualKeyW};
+@@ -256,7 +302,7 @@ mod tests {
+ 
+     use larp_core::keybinds::Conf;
+ 
+-    use super::{Collision, Watch, collisions, notes, overlay_entries};
++    use super::{Collision, Watch, collisions, notes, overlay_entries, publish};
+ 
+     fn azerty(scan: u32) -> u32 {
+         match scan {
+@@ -338,6 +384,53 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn publish_writes_once_per_change() {
++        let dir = std::env::temp_dir().join(format!("larp-ini-side-{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&dir);
++        std::fs::create_dir_all(&dir).unwrap();
++        let path = dir.join("keybinds.f10.conf");
++        let mut last = None;
++        assert!(
++            publish(&path, "A = K\n", &mut last).unwrap(),
++            "a first text is written"
++        );
++        assert_eq!(std::fs::read_to_string(&path).unwrap(), "A = K\n");
++        assert!(
++            !publish(&path, "A = K\n", &mut last).unwrap(),
++            "the same text is not"
++        );
++        assert!(
++            publish(&path, "A = E\n", &mut last).unwrap(),
++            "a changed one is"
++        );
++        assert_eq!(std::fs::read_to_string(&path).unwrap(), "A = E\n");
++        let mut next_launch = None;
++        assert!(
++            !publish(&path, "A = E\n", &mut next_launch).unwrap(),
++            "a launch finding the same text on disk leaves it"
++        );
++        let mut nowhere = None;
++        assert!(
++            publish(
++                &dir.join("gone").join("keybinds.f10.conf"),
++                "A = K\n",
++                &mut nowhere
++            )
++            .is_err()
++        );
++        assert_eq!(
++            nowhere, None,
++            "a failed write is tried again at the next change"
++        );
++        assert_eq!(
++            std::fs::read_dir(&dir).unwrap().count(),
++            1,
++            "nothing else is left"
++        );
++        std::fs::remove_dir_all(&dir).unwrap();
++    }
++
+     #[test]
+     fn the_watch_reads_a_new_or_changed_file_only() {
+         let unique = SystemTime::now()
+diff --git a/crates/larp-hle/src/modules/gameinput/mouse.rs b/crates/larp-hle/src/modules/gameinput/mouse.rs
+index bca5b0f..ba18dd1 100644
+--- a/crates/larp-hle/src/modules/gameinput/mouse.rs
++++ b/crates/larp-hle/src/modules/gameinput/mouse.rs
+@@ -1255,6 +1255,7 @@ fn sync_atomics(s: &LiveStore) {
+     MNK_LIVE_ENABLED.store(s.enabled, Ordering::Relaxed);
+     CONFIG_REV.fetch_add(1, Ordering::Release);
+     STORE_INIT.store(true, Ordering::Release);
++    keybinds::publish_ini_side(|key| row_keys(&s.entries, key));
+ }
+ 
+ fn store() -> &'static Mutex<LiveStore> {

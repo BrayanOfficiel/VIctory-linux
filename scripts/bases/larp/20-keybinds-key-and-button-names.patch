@@ -1,0 +1,236 @@
+diff --git a/crates/larp-core/src/keybinds.rs b/crates/larp-core/src/keybinds.rs
+index e84f843..03ba908 100644
+--- a/crates/larp-core/src/keybinds.rs
++++ b/crates/larp-core/src/keybinds.rs
+@@ -293,9 +293,116 @@ pub fn key_vk(name: &str) -> Option<u8> {
+     })
+ }
+ 
++/// The US place of the key the active layout gives `vk`, the inverse of
++/// [`vk_at_place`]: a letter place first, so a comma the layout prints at
++/// the US M place is that place. Any other key is its own place. `None`
++/// for a letter the layout prints at no letter place (the marked M of an
++/// AZERTY board): the file has no name for it.
++#[must_use]
++pub fn place_of_vk(vk: u8, scan_to_vk: impl Fn(u32) -> u32) -> Option<u8> {
++    if let Some(&(place, _)) = LETTER_SCANS
++        .iter()
++        .find(|&&(place, _)| vk_at_place(place, &scan_to_vk) == vk)
++    {
++        return Some(place);
++    }
++    (!vk.is_ascii_uppercase()).then_some(vk)
++}
++
++/// The name [`key_vk`] reads back as `vk`, spelled the way the editor
++/// writes it: a letter or digit as itself, a named key by its name, any
++/// other key as `0x` and its code.
++#[must_use]
++pub fn key_name(vk: u8) -> String {
++    if vk.is_ascii_uppercase() || vk.is_ascii_digit() {
++        return char::from(vk).to_string();
++    }
++    if (0x70..=0x7B).contains(&vk) {
++        return format!("F{}", vk - 0x70 + 1);
++    }
++    let named = match vk {
++        0x0D => "Enter",
++        0x1B => "Esc",
++        0x09 => "Tab",
++        0x08 => "Backspace",
++        0x20 => "Space",
++        0x26 => "Up",
++        0x28 => "Down",
++        0x25 => "Left",
++        0x27 => "Right",
++        0x10 => "Shift",
++        0xA0 => "LShift",
++        0xA1 => "RShift",
++        0x11 => "Ctrl",
++        0xA2 => "LCtrl",
++        0xA3 => "RCtrl",
++        0x12 => "Alt",
++        0xA4 => "LAlt",
++        0xA5 => "RAlt",
++        0x14 => "CapsLock",
++        0x24 => "Home",
++        0x23 => "End",
++        0x21 => "PageUp",
++        0x22 => "PageDown",
++        0x2D => "Insert",
++        0x2E => "Delete",
++        0x5D => "Menu",
++        0x01 => "MouseLeft",
++        0x02 => "MouseRight",
++        0x04 => "MouseMiddle",
++        0x05 => "MouseButton4",
++        0x06 => "MouseButton5",
++        _ => return format!("0x{vk:02X}"),
++    };
++    named.to_owned()
++}
++
++/// The name of the key at US place `place` in a file of this layout: an
++/// AZERTY file names a letter by its mark.
++#[must_use]
++pub fn written_key(place: u8, layout: Layout) -> String {
++    match layout {
++        Layout::Azerty => key_name(azerty_place(place)),
++        Layout::Us => key_name(place),
++    }
++}
++
++/// The name the editor writes a control's line under.
++#[must_use]
++pub fn action_name(control: PadControl) -> &'static str {
++    use PadControl as C;
++    match control {
++        C::A => "A",
++        C::B => "B",
++        C::X => "X",
++        C::Y => "Y",
++        C::LeftShoulder => "LB",
++        C::RightShoulder => "RB",
++        C::LeftStick => "LS",
++        C::RightStick => "RS",
++        C::Menu => "Start",
++        C::View => "View",
++        C::Up => "Up",
++        C::Down => "Down",
++        C::Left => "Left",
++        C::Right => "Right",
++        C::LeftTrigger => "LT",
++        C::RightTrigger => "RT",
++        C::LeftStickUp => "LeftStickUp",
++        C::LeftStickDown => "LeftStickDown",
++        C::LeftStickLeft => "LeftStickLeft",
++        C::LeftStickRight => "LeftStickRight",
++        C::RightStickUp => "RightStickUp",
++        C::RightStickDown => "RightStickDown",
++        C::RightStickLeft => "RightStickLeft",
++        C::RightStickRight => "RightStickRight",
++    }
++}
++
+ /// The control a conf action names: the sixteen buttons under their own and
+ /// their long names, the two triggers, the eight stick directions.
+-fn conf_action(name: &str) -> Option<PadControl> {
++#[must_use]
++pub fn conf_action(name: &str) -> Option<PadControl> {
+     use PadControl as C;
+     Some(match name.to_ascii_lowercase().trim() {
+         "a" => C::A,
+@@ -449,7 +556,10 @@ impl Drain {
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::{Conf, Drain, Layout, Smoother, Smoothing, key_vk, parse_smoothing, vk_at_place};
++    use super::{
++        Conf, Drain, Layout, Smoother, Smoothing, action_name, conf_action, key_name, key_vk,
++        parse_smoothing, place_of_vk, vk_at_place, written_key,
++    };
+     use crate::pad::PadControl;
+ 
+     fn keys(c: &Conf, control: PadControl) -> Option<Vec<u8>> {
+@@ -679,6 +789,101 @@ mod tests {
+         assert_eq!((c.mouse_aim, c.mouse_sensitivity), (None, None));
+     }
+ 
++    /// An AZERTY host: four letters swap places, and the US M place holds
++    /// a comma, the marked M sitting where US prints the semicolon.
++    fn azerty(scan: u32) -> u32 {
++        match scan {
++            0x10 => u32::from(b'A'),
++            0x11 => u32::from(b'Z'),
++            0x1E => u32::from(b'Q'),
++            0x2C => u32::from(b'W'),
++            0x27 => u32::from(b'M'),
++            0x32 => 0xBC,
++            _ => 0,
++        }
++    }
++
++    #[test]
++    fn every_key_name_reads_back() {
++        for vk in 1..=0xFE_u8 {
++            let name = key_name(vk);
++            assert_eq!(key_vk(&name), Some(vk), "{vk:#04x} named {name}");
++        }
++        assert_eq!(key_name(0x01), "MouseLeft");
++        assert_eq!(key_name(0x20), "Space");
++        assert_eq!(key_name(b'Q'), "Q");
++        assert_eq!(key_name(0x60), "0x60", "a key the file has no word for");
++    }
++
++    #[test]
++    fn every_action_name_reads_back_to_its_control() {
++        for &control in PadControl::ALL {
++            assert_eq!(
++                conf_action(action_name(control)),
++                Some(control),
++                "{control:?}"
++            );
++        }
++        assert_eq!(action_name(PadControl::Menu), "Start");
++        assert_eq!(action_name(PadControl::LeftShoulder), "LB");
++        assert_eq!(action_name(PadControl::RightStickLeft), "RightStickLeft");
++    }
++
++    #[test]
++    fn a_layouts_key_names_its_us_place() {
++        assert_eq!(place_of_vk(b'A', azerty), Some(b'Q'));
++        assert_eq!(place_of_vk(b'Z', azerty), Some(b'W'));
++        assert_eq!(
++            place_of_vk(b'E', azerty),
++            Some(b'E'),
++            "a place the layout leaves blank"
++        );
++        assert_eq!(
++            place_of_vk(0xBC, azerty),
++            Some(b'M'),
++            "the comma sits at the US M place"
++        );
++        assert_eq!(place_of_vk(0x20, azerty), Some(0x20), "not a letter");
++        assert_eq!(place_of_vk(0x01, azerty), Some(0x01), "a mouse button");
++    }
++
++    #[test]
++    fn a_letter_the_layout_prints_at_no_letter_place_has_no_name() {
++        assert_eq!(place_of_vk(b'M', azerty), None);
++    }
++
++    #[test]
++    fn an_unknown_layout_keeps_the_us_places() {
++        for letter in b'A'..=b'Z' {
++            assert_eq!(place_of_vk(letter, |_| 0), Some(letter));
++        }
++    }
++
++    #[test]
++    fn a_key_is_written_by_the_files_layout() {
++        assert_eq!(written_key(b'Q', Layout::Azerty), "A");
++        assert_eq!(written_key(b'W', Layout::Azerty), "Z");
++        assert_eq!(written_key(b'E', Layout::Azerty), "E");
++        assert_eq!(written_key(b'Q', Layout::Us), "Q");
++        assert_eq!(written_key(0x20, Layout::Azerty), "Space");
++        for place in 1..=0xFE_u8 {
++            for layout in [Layout::Us, Layout::Azerty] {
++                let text = format!(
++                    "{}A = {}\n",
++                    if layout == Layout::Azerty {
++                        "Layout = azerty\n"
++                    } else {
++                        ""
++                    },
++                    written_key(place, layout)
++                );
++                let (c, w) = Conf::load(&text);
++                assert!(w.is_empty(), "{w:?}");
++                assert_eq!(keys(&c, PadControl::A), Some(vec![place]), "{text}");
++            }
++        }
++    }
++
+     #[test]
+     fn a_place_reads_as_the_layouts_key() {
+         let us = |scan: u32| match scan {

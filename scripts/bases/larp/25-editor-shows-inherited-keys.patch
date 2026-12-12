@@ -1,0 +1,289 @@
+diff --git a/apps/keybinds-editor/src/conf.rs b/apps/keybinds-editor/src/conf.rs
+index eb73f58..ebead2a 100644
+--- a/apps/keybinds-editor/src/conf.rs
++++ b/apps/keybinds-editor/src/conf.rs
+@@ -8,7 +8,7 @@
+ 
+ use std::path::Path;
+ 
+-use larp_core::keybinds::conf_action;
++use larp_core::keybinds::{azerty_place, conf_action};
+ use larp_core::keybinds_text::{self as text_of, assignment};
+ 
+ /// Every bindable action with its dot on the artwork (1254x1254 space,
+@@ -139,13 +139,70 @@ pub fn marked(azerty: bool, name: &'static str) -> &'static str {
+     }
+ }
+ 
+-/// The actions that light up when this key goes down; names compare as
+-/// `gameinput.rs` does, case-insensitively.
+-pub fn actions_for_key(text: &str, key: &str) -> Vec<&'static str> {
++/// What a box shows for its action.
++#[derive(Debug, PartialEq)]
++pub enum Shown {
++    /// The keys of the action's line in the file.
++    File(Vec<String>),
++    /// No line: the keys larp plays from `controls.ini`, spelled in the
++    /// file's layout.
++    Inherited(Vec<String>),
++    /// No line, and nothing tells what larp plays.
++    Unknown,
++}
++
++impl Shown {
++    /// The keys the box shows, none when unknown.
++    pub fn keys(&self) -> &[String] {
++        match self {
++            Shown::File(keys) | Shown::Inherited(keys) => keys,
++            Shown::Unknown => &[],
++        }
++    }
++}
++
++/// What the box of `action` shows: the file's line, else the keys of
++/// `inherited` (what larp says `controls.ini` gives each button, in US
++/// places), else nothing known.
++pub fn shown(text: &str, inherited: &str, action: &str) -> Shown {
++    if let Some(keys) = text_of::values(text, action) {
++        return Shown::File(keys);
++    }
++    match text_of::values(inherited, action) {
++        Some(keys) => {
++            let azerty = is_azerty(text);
++            Shown::Inherited(keys.iter().map(|k| marked_name(azerty, k)).collect())
++        }
++        None => Shown::Unknown,
++    }
++}
++
++/// What larp says `controls.ini` gives each button: the file it writes
++/// beside `conf_path`, else the example's lines, which are the Classic PC
++/// profile larp starts with.
++pub fn inherited(conf_path: &Path, example: &str) -> String {
++    std::fs::read_to_string(text_of::side_path(conf_path)).unwrap_or_else(|_| example.to_owned())
++}
++
++/// A key name spelled in the file's layout: an AZERTY file names a letter
++/// by its mark.
++pub fn marked_name(azerty: bool, name: &str) -> String {
++    match name.as_bytes() {
++        [letter] if azerty && letter.is_ascii_alphabetic() => {
++            char::from(azerty_place(letter.to_ascii_uppercase())).to_string()
++        }
++        _ => name.to_owned(),
++    }
++}
++
++/// The actions that light up when this key goes down, by the keys their
++/// boxes show; names compare as `gameinput.rs` does, case-insensitively.
++pub fn actions_for_key(text: &str, inherited: &str, key: &str) -> Vec<&'static str> {
+     ACTIONS
+         .iter()
+         .filter(|(action, _)| {
+-            bound_keys(text, action)
++            shown(text, inherited, action)
++                .keys()
+                 .iter()
+                 .any(|k| k.eq_ignore_ascii_case(key))
+         })
+@@ -192,17 +249,17 @@ mod tests {
+     #[test]
+     fn a_key_names_every_action_wearing_it() {
+         let text = "A = Enter\nMenu = Enter\nLeftStickUp = W\n";
+-        assert_eq!(actions_for_key(text, "Enter"), ["A", "Start"]);
+-        assert_eq!(actions_for_key(text, "enter"), ["A", "Start"]);
+-        assert_eq!(actions_for_key(text, "w"), ["LeftStickUp"]);
+-        assert!(actions_for_key(text, "Q").is_empty());
++        assert_eq!(actions_for_key(text, "", "Enter"), ["A", "Start"]);
++        assert_eq!(actions_for_key(text, "", "enter"), ["A", "Start"]);
++        assert_eq!(actions_for_key(text, "", "w"), ["LeftStickUp"]);
++        assert!(actions_for_key(text, "", "Q").is_empty());
+     }
+ 
+     #[test]
+     fn comments_do_not_count_as_bindings() {
+         let text = "# A = Enter\nB = Backspace\n";
+         assert!(bound_keys(text, "A").is_empty());
+-        assert!(actions_for_key(text, "Enter").is_empty());
++        assert!(actions_for_key(text, "", "Enter").is_empty());
+     }
+ 
+     #[test]
+@@ -256,7 +313,7 @@ mod tests {
+         assert_eq!(bound_keys(&text, "A"), ["Enter", "MouseLeft"]);
+         // and one key may shine on several actions at once
+         set_binding(&mut text, "B", &["MouseLeft"]);
+-        assert_eq!(actions_for_key(&text, "MouseLeft"), ["A", "B"]);
++        assert_eq!(actions_for_key(&text, "", "MouseLeft"), ["A", "B"]);
+     }
+ 
+     #[test]
+@@ -352,6 +409,86 @@ mod tests {
+         }
+     }
+ 
++    const EXAMPLE: &str = include_str!("../../../docs/keybinds.example.conf");
++
++    fn keys(words: &[&str]) -> Vec<String> {
++        words.iter().map(|w| (*w).to_owned()).collect()
++    }
++
++    #[test]
++    fn a_button_without_a_line_shows_the_keys_larp_plays() {
++        let larp = "A = Space, Enter\nLB = Tab\n";
++        assert_eq!(shown("", larp, "A"), Shown::Inherited(keys(&["Space", "Enter"])));
++        assert_eq!(shown("B = R\n", larp, "LB"), Shown::Inherited(keys(&["Tab"])));
++    }
++
++    #[test]
++    fn a_line_in_the_file_wins_over_the_inherited_keys() {
++        let larp = "A = Space, Enter\nLB = Tab\n";
++        assert_eq!(shown("A = K\n", larp, "A"), Shown::File(keys(&["K"])));
++        assert_eq!(shown("LB =\n", larp, "LB"), Shown::File(Vec::new()), "an empty line unbinds");
++    }
++
++    #[test]
++    fn an_inherited_unbound_button_shows_empty_not_f10() {
++        let larp = "Up = \nA = Space\n";
++        assert_eq!(shown("", larp, "Up"), Shown::Inherited(Vec::new()));
++        assert_eq!(shown("", larp, "B"), Shown::Unknown, "nothing tells");
++    }
++
++    #[test]
++    fn without_larps_word_the_example_stands_in() {
++        let dir = std::env::temp_dir().join(format!("larp-editor-side-{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&dir);
++        std::fs::create_dir_all(&dir).unwrap();
++        let conf = dir.join("keybinds.conf");
++        let text = fresh(EXAMPLE);
++        let example = inherited(&conf, EXAMPLE);
++        assert_eq!(shown(&text, &example, "A"), Shown::Inherited(keys(&["Space", "Enter"])));
++        assert!(
++            ACTIONS.iter().all(|(a, _)| matches!(shown(&text, &example, a), Shown::Inherited(_))),
++            "every box shows keys"
++        );
++        std::fs::write(dir.join("keybinds.f10.conf"), "A = K\n").unwrap();
++        let larp = inherited(&conf, EXAMPLE);
++        assert_eq!(shown(&text, &larp, "A"), Shown::Inherited(keys(&["K"])), "larp's word wins");
++        std::fs::remove_dir_all(&dir).unwrap();
++    }
++
++    #[test]
++    fn inherited_keys_wear_the_files_layout() {
++        let larp = "LeftStickUp = W\nLeftStickLeft = Q, Space\nRB = E\n";
++        let azerty = "Layout = azerty\n";
++        assert_eq!(shown(azerty, larp, "LeftStickUp"), Shown::Inherited(keys(&["Z"])));
++        assert_eq!(shown(azerty, larp, "LeftStickLeft"), Shown::Inherited(keys(&["A", "Space"])));
++        assert_eq!(shown(azerty, larp, "RB"), Shown::Inherited(keys(&["E"])));
++        assert_eq!(shown("", larp, "LeftStickUp"), Shown::Inherited(keys(&["W"])));
++        assert_eq!(marked_name(true, "w"), "Z");
++        assert_eq!(marked_name(true, "MouseLeft"), "MouseLeft");
++    }
++
++    #[test]
++    fn a_held_key_lights_an_inherited_button() {
++        let larp = "A = Space, Enter\nX = Space\n";
++        assert_eq!(actions_for_key("", larp, "space"), ["A", "X"]);
++        assert_eq!(actions_for_key("A = K\n", larp, "Space"), ["X"], "the file's line wins");
++        assert_eq!(actions_for_key("A = K\n", larp, "K"), ["A"]);
++    }
++
++    #[test]
++    fn the_first_binding_of_an_inherited_button_writes_only_its_line() {
++        let mut text = fresh(EXAMPLE);
++        let larp = inherited(Path::new("nowhere-at-all.conf"), EXAMPLE);
++        set_binding(&mut text, "B", &["T"]);
++        assert_eq!(shown(&text, &larp, "B"), Shown::File(keys(&["T"])));
++        let held: Vec<&str> = ACTIONS
++            .iter()
++            .map(|(a, _)| *a)
++            .filter(|a| !matches!(shown(&text, &larp, a), Shown::Inherited(_)))
++            .collect();
++        assert_eq!(held, ["B"], "{text}");
++    }
++
+     #[test]
+     fn the_azerty_layout_renames_four_letters() {
+         assert!(is_azerty("Layout = fr\n"));
+diff --git a/apps/keybinds-editor/src/main.rs b/apps/keybinds-editor/src/main.rs
+index 5f3a6d4..52e6a97 100644
+--- a/apps/keybinds-editor/src/main.rs
++++ b/apps/keybinds-editor/src/main.rs
+@@ -87,6 +87,9 @@ fn ui_font() -> Option<FontData> {
+ struct Editor {
+     path: PathBuf,
+     text: String,
++    /// What larp says `controls.ini` gives each button, shown in a box
++    /// the file leaves alone (`conf::inherited`).
++    inherited: String,
+     texture: TextureHandle,
+     /// The dusk behind everything, drawn on the background layer.
+     bg_tex: TextureHandle,
+@@ -167,11 +170,13 @@ impl Editor {
+             .unwrap_or_else(larp_conf);
+         // No file yet: the example's words without its buttons, so every
+         // button stays with F10 until the user binds it here.
+-        let text = std::fs::read_to_string(&path)
+-            .unwrap_or_else(|_| conf::fresh(include_str!("../../../docs/keybinds.example.conf")));
++        let example = include_str!("../../../docs/keybinds.example.conf");
++        let text = std::fs::read_to_string(&path).unwrap_or_else(|_| conf::fresh(example));
++        let inherited = conf::inherited(&path, example);
+         Editor {
+             path,
+             text,
++            inherited,
+             texture,
+             bg_tex,
+             selected: None,
+@@ -354,7 +359,9 @@ impl Editor {
+         }
+ 
+         // The trigger is lit when a bound key is held in either window.
+-        let bound = conf::bound_keys(&self.text, action);
++        let bound = conf::shown(&self.text, &self.inherited, action)
++            .keys()
++            .to_vec();
+         for (name, down) in c.input(|i| {
+             i.events
+                 .iter()
+@@ -961,7 +968,7 @@ impl eframe::App for Editor {
+         // long as the key stays down; several keys light several boxes.
+         let mut lit: Vec<&'static str> = Vec::new();
+         for key in &self.held {
+-            for action in conf::actions_for_key(&self.text, key) {
++            for action in conf::actions_for_key(&self.text, &self.inherited, key) {
+                 if !lit.contains(&action) {
+                     lit.push(action);
+                 }
+@@ -1095,12 +1102,16 @@ impl eframe::App for Editor {
+                     );
+                 }
+ 
+-                let keys = conf::bound_keys(&self.text, action);
++                // A button the file names shows its line in gold; one it
++                // leaves alone shows, in dim, the keys larp plays for it.
++                let shown = conf::shown(&self.text, &self.inherited, action);
++                let keys = shown.keys();
+                 let bound = keys.join(" ");
+-                let bound_color = if keys.is_empty() { DIM } else { GOLD };
++                let in_file = matches!(shown, conf::Shown::File(_));
++                let bound_color = if in_file && !keys.is_empty() { GOLD } else { DIM };
+                 // A button the file names wears the cross that hands it
+                 // back to F10; its keys step left of it.
+-                let releasable = !selected && !conf::managed(&self.text, action);
++                let releasable = !selected && in_file;
+                 let value_right = chip.max.x - if releasable { 30.0 } else { 10.0 };
+                 if releasable {
+                     let cross_hover = response
+@@ -1122,8 +1133,9 @@ impl eframe::App for Editor {
+                         FontId::proportional(12.0),
+                         PINK,
+                     );
+-                } else if conf::managed(&self.text, action) {
+-                    // No line: controls.ini and F10 keep the button.
++                } else if shown == conf::Shown::Unknown {
++                    // No line and no word from larp: controls.ini and F10
++                    // keep the button.
+                     painter.text(
+                         pos2(chip.max.x - 10.0, chip.center().y),
+                         Align2::RIGHT_CENTER,
