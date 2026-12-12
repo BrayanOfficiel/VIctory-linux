@@ -26,6 +26,7 @@ The base is larp `8e011c6` (release `v1.3.1-linux-rc.4`). The patches are in
 | `22` | `linux/keybinds-editor.sh` opens the Windows editor while the title runs. Proton's default verb waited for the title to close |
 | `23` to `26` | The editor shows, dimmed, the keys larp plays for a button the file does not name. larp writes them to `keybinds.f10.conf` beside `keybinds.conf` |
 | `27`, `28` | A Linux build of the editor, made by `linux/build.sh` and opened by `linux/keybinds-editor.sh` without Proton. The Windows one under Proton stays as the fallback |
+| `29` | At the wheel, the horn, radio and headlights rows of `controls.ini` give up a key that `keybinds.conf` binds to the left stick or to a trigger. Such a key kept driving and did both |
 
 The trigger smoothing of `keybinds.conf` applies at the wheel and at the
 controls of an aircraft only. Button prompts follow the device in use through
