@@ -1,0 +1,187 @@
+diff --git a/crates/larp-hle/src/modules/gameinput/mouse.rs b/crates/larp-hle/src/modules/gameinput/mouse.rs
+index bb10c9b..b44e2d6 100644
+--- a/crates/larp-hle/src/modules/gameinput/mouse.rs
++++ b/crates/larp-hle/src/modules/gameinput/mouse.rs
+@@ -664,6 +664,9 @@ struct Bindings {
+     /// `walk` in controls.ini or `LARP_WALK_KEY` names keys.
+     walk_vks: Vec<u8>,
+     /// Held while driving (`keyboard_driving`): sounds the horn (presses LS). None by default.
++    /// Whether Shift (0) and Ctrl (1) lean at the wheel. A key that
++    /// `keybinds.conf` brings to a button keeps that button there instead.
++    leans: [bool; 2],
+     horn_vks: Vec<u8>,
+     /// Held while driving: radio / vehicle menu (presses D-pad Left). None by default.
+     radio_vks: Vec<u8>,
+@@ -1089,6 +1092,7 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
+         horn_vks: optional_keys(&["horn"]),
+         radio_vks: optional_keys(&["radio_wheel"]),
+         headlights_vks: optional_keys(&["headlights"]),
++        leans: [true, true],
+         left_drag_vks: optional_keys(&["left_stick_drag"]),
+         right_drag_vks: optional_keys(&["right_stick_drag"]),
+         flight: FlightBinds {
+@@ -1137,6 +1141,9 @@ fn effective_bindings(entries: &HashMap<String, String>, overlay: Option<&keybin
+             };
+             row.retain(|&vk| normalize_rebind_vk(vk) != c.key);
+         }
++        for (key, _) in lean_takeovers(entries, &o.entries) {
++            b.leans[lean_side(key)] = false;
++        }
+     }
+     b
+ }
+@@ -1186,7 +1193,34 @@ fn takeover_text(c: &keybinds::Collision) -> String {
+     )
+ }
+ 
+-/// The keys a `controls.ini` value lists, the ones larp cannot read left out.
++/// The lean keys (Shift, Ctrl) the file brings to an entry that does not
++/// hold them in `controls.ini`, with that entry. At the wheel larp takes
++/// both keys to lean and drops their buttons: a button the user put there
++/// on purpose would never answer in a seat, so the key stops leaning.
++fn lean_takeovers(entries: &HashMap<String, String>, overlay: &[(&'static str, String)]) -> Vec<(u8, &'static str)> {
++    let hands = |vks: Vec<u8>| -> Vec<u8> { vks.into_iter().map(normalize_rebind_vk).collect() };
++    let mut out = Vec::new();
++    for &(to, ref keys) in overlay {
++        let had = hands(row_keys(entries, to));
++        for key in hands(listed_keys(keys)) {
++            if is_lean_key(key) && !had.contains(&key) && !out.contains(&(key, to)) {
++                out.push((key, to));
++            }
++        }
++    }
++    out
++}
++
++/// One key that stopped leaning, as the log and F10 tell it.
++fn lean_text(&(key, to): &(u8, &'static str)) -> String {
++    let label = CONTROLS.iter().find(|m| m.key == to).map_or(to, |m| m.label);
++    format!(
++        "{} is {} in keybinds.conf: it keeps that at the wheel and no longer leans",
++        vk_name(key),
++        label
++    )
++}
++
+ fn listed_keys(text: &str) -> Vec<u8> {
+     text.split(',').filter_map(|p| parse_vk(p.trim())).collect()
+ }
+@@ -1227,6 +1261,9 @@ fn warn_collisions(entries: &HashMap<String, String>, overlay: Option<&keybinds:
+     for c in wheel_takeovers(entries, &o.entries) {
+         tracing::warn!(file = %o.path.display(), "keybinds: {}", takeover_text(&c));
+     }
++    for c in lean_takeovers(entries, &o.entries) {
++        tracing::warn!(file = %o.path.display(), "keybinds: {}", lean_text(&c));
++    }
+ }
+ 
+ /// Updates `key = value` inside an INI text in place while preserving comments,
+@@ -1682,6 +1719,12 @@ pub(crate) fn keybinds_collision_notes(control_key: &str) -> Vec<String> {
+                 .filter(|c| c.to == control_key || c.also == control_key)
+                 .map(takeover_text),
+         )
++        .chain(
++            lean_takeovers(&guard.entries, &o.entries)
++                .iter()
++                .filter(|c| c.1 == control_key)
++                .map(lean_text),
++        )
+         .collect()
+ }
+ 
+@@ -3393,6 +3436,11 @@ fn is_lean_key(vk: u8) -> bool {
+     matches!(vk, 0x10 | 0x11 | 0xA0..=0xA3)
+ }
+ 
++/// Which lean key `vk` is: 0 for Shift, 1 for Ctrl.
++fn lean_side(vk: u8) -> usize {
++    usize::from(normalize_rebind_vk(vk) == 0x11)
++}
++
+ /// A key (or mouse button) bound to LB, the weapon / item wheel, is held.
+ fn lb_key_held(cfg: &Bindings, keys: &[KeyState], mb: u32) -> bool {
+     cfg.buttons
+@@ -3420,7 +3468,7 @@ fn eval_buttons(
+     // In Cinematic Camera and the title's other non-gameplay vehicle cameras
+     // (body / mod shop menus) Shift / Ctrl keep their on-foot bindings too, so
+     // Classic PC Ctrl is B (back / exit) there (#3227, #3449; from #3247 by guhttps).
+-    let lean_key = is_lean_key;
++    let lean_key = |vk: u8| is_lean_key(vk) && cfg.leans[lean_side(vk)];
+     let lean_active = driving && !cinematic;
+     let handbrake_active = lean_active && cfg.handbrake_vk != 0;
+     let mut buttons = cfg
+@@ -3526,7 +3574,8 @@ fn apply_driving_overrides(
+         }
+         // Lean only with the gameplay camera; in a non-gameplay one the move keys
+         // keep the left stick (menu up / down) and Shift / Ctrl their bindings.
+-        *left_y = on(0x10) - on(0x11);
++        let lean = |vk: u8| if cfg.leans[lean_side(vk)] { on(vk) } else { 0.0 };
++        *left_y = lean(0x10) - lean(0x11);
+     }
+ }
+ 
+@@ -4727,6 +4776,7 @@ mod tests {
+             horn_vks: Vec::new(),
+             radio_vks: Vec::new(),
+             headlights_vks: Vec::new(),
++            leans: [true, true],
+             left_drag_vks: Vec::new(),
+             right_drag_vks: Vec::new(),
+             flight: FlightBinds::default(),
+@@ -4846,6 +4896,43 @@ mod tests {
+         assert_eq!(effective_bindings(&default_controls(), Some(&jump)).horn_vks, [b'G']);
+     }
+ 
++    fn overlay_from(text: &str) -> keybinds::Overlay {
++        let (conf, _) = larp_core::keybinds::Conf::load(text);
++        keybinds::Overlay {
++            path: PathBuf::from("keybinds.conf"),
++            entries: keybinds::overlay_entries(&conf, |_| 0),
++            conf,
++        }
++    }
++
++    #[test]
++    fn a_shift_the_file_brings_to_a_button_keeps_it_at_the_wheel() {
++        let ini = default_controls();
++        // LS leaves Shift, which controls.ini gives it, so Shift is B alone.
++        let back = overlay_from("B = LShift\nLS = F\n");
++        let b = effective_bindings(&ini, Some(&back));
++        assert_eq!(eval_buttons(&b, &[ks(0xA0)], 0, true, false, false), B, "Shift closes the phone at the wheel");
++        let (mut buttons, mut lt, mut rt, mut ly) = (0, 0.0, 0.0, 0.0);
++        apply_driving_overrides(&b, &[ks(0xA0)], 0, false, false, &mut buttons, &mut lt, &mut rt, &mut ly);
++        assert_eq!(ly, 0.0, "Shift no longer leans");
++        apply_driving_overrides(&b, &[ks(0xA2)], 0, false, false, &mut buttons, &mut lt, &mut rt, &mut ly);
++        assert_eq!(ly, -1.0, "Ctrl, which the file leaves alone, still leans");
++        let told: Vec<String> = lean_takeovers(&ini, &back.entries).iter().map(lean_text).collect();
++        assert_eq!(told, ["Shift is Reload / Crouch / Back (B) in keybinds.conf: it keeps that at the wheel and no longer leans"]);
++    }
++
++    #[test]
++    fn a_shift_the_file_leaves_where_controls_ini_has_it_still_leans() {
++        let ini = default_controls();
++        let same = overlay_from("LS = Shift\nB = Ctrl, Backspace\n");
++        let b = effective_bindings(&ini, Some(&same));
++        assert_eq!(lean_takeovers(&ini, &same.entries), []);
++        assert_eq!(eval_buttons(&b, &[ks(0xA0)], 0, true, false, false), 0, "Shift only leans");
++        let (mut buttons, mut lt, mut rt, mut ly) = (0, 0.0, 0.0, 0.0);
++        apply_driving_overrides(&b, &[ks(0xA0)], 0, false, false, &mut buttons, &mut lt, &mut rt, &mut ly);
++        assert_eq!(ly, 1.0);
++    }
++
+     #[test]
+     fn a_key_the_file_brings_is_told_against_the_on_foot_entries() {
+         let (conf, _) = larp_core::keybinds::Conf::load("X = G\nA = LShift\n");
+diff --git a/docs/controls-and-input.md b/docs/controls-and-input.md
+index 5378b30..2d04cc9 100644
+--- a/docs/controls-and-input.md
++++ b/docs/controls-and-input.md
+@@ -87,7 +87,7 @@ Details:
+ - `MouseSensitivity` (0.01 to 2) sets the look sensitivity in place of `F10` → Controls, `controls.ini` and `LARP_MOUSE_SENS`. `0.1` is larp's own speed (`F10` 1.00), and `0.2` matches 2.00. `Mouse = off` (or `MouseAim = off`) keeps mouse motion from turning the camera, the stick or the weapon wheel. The mouse buttons and the scroll wheel still act, and the cursor stays captured (`F6` frees it). Without these lines the mouse settings stay with `F10`.
+ - In `F10` → Controls, the rows of the actions the file names show `file` and cannot be rebound there. So does the sensitivity row when the file sets `MouseSensitivity` or `Mouse = off`, which it then shows as `off`. The profile row adds `+ keybinds.conf`.
+ - Key-cap prompts show the keys read at start. An edit reaches them at the next start.
+-- With `LARP_CONTROLS=pad` the file has no effect. A key bound in both files performs both actions. When the file gives an action a key that another action still holds in `controls.ini`, `play.log` warns at load and at each reload, and the `F10` row of either action names the other. Rows used only at the wheel or in the pilot's seat (handbrake, horn, radio, headlights, aircraft keys) are not reported. At the wheel, the horn, radio and headlights rows give up a key the file binds to the left stick or to a trigger, since that key keeps driving and would do both. `play.log` and the `F10` row say which key.
++- With `LARP_CONTROLS=pad` the file has no effect. A key bound in both files performs both actions. When the file gives an action a key that another action still holds in `controls.ini`, `play.log` warns at load and at each reload, and the `F10` row of either action names the other. Rows used only at the wheel or in the pilot's seat (handbrake, horn, radio, headlights, aircraft keys) are not reported. At the wheel, the horn, radio and headlights rows give up a key the file binds to the left stick or to a trigger, since that key keeps driving and would do both. `play.log` and the `F10` row say which key. `Shift` and `Ctrl` lean at the wheel and lose their button there. One of them that the file binds to a button which does not hold it in `controls.ini` keeps that button at the wheel and stops leaning, and `play.log` and the `F10` row say so.
+ - The graphical editor `keybinds-editor.exe` (built by `linux/build.sh`, or `cargo build --release -p keybinds-editor`) edits the file the game reads when it sits beside `larp.exe`: click an action, then press a key (`Esc` and `Delete` included, a click elsewhere cancels). The `×` in an action's box, or a right click on it, removes the action's line and gives the action back to `controls.ini` and `F10`. Without a file, it starts from the example's comments and options and writes only the actions bound in it. An action the file does not name shows, dimmed, the keys larp plays for it. larp writes them to `keybinds.f10.conf` beside `keybinds.conf` (the same name with `.f10` before `.conf`) when the controls load and after each change in `F10`, and the editor reads that file when it opens. Until larp has run with this version, the editor shows the Classic PC profile's keys, taken from the example. A key the keyboard prints at no letter place of a US keyboard, such as the M of an AZERTY keyboard, is left out. An action's line is written only once a key is bound to it in the editor, so a new file still leaves every action to `controls.ini` and `F10`. larp never reads `keybinds.f10.conf` and rewrites it whenever the controls change. `F10` shows only for an action neither file names. The three mouse boxes under the right stick set `Mouse` (Mouse aim, a click), `MouseSensitivity` (Drag speed, a drag) and `MouseSmoothing` (Mouse trail, a drag). Drag speed shows `F10` while the file has no `MouseSensitivity` line, and its `×` hands the sensitivity back to `F10`. On Linux, `linux/keybinds-editor.sh` opens the Linux editor that `linux/build.sh` builds beside the Windows one. It needs no Proton and opens while a title runs. Where there is none, or it does not start, the script opens `keybinds-editor.exe` under the Proton of `linux/run.sh`. It edits `keybinds.conf` in the data directory (`~/.local/share/larp` by default) when that file exists, since `linux/run.sh` passes it to larp, and otherwise `keybinds.conf` in the larp folder, which a running title picks up.
+ 
+ The `keybinds.conf` format and its reader come from VIctory-linux, written by dapsvi (GPL-3.0-or-later).
