@@ -60,6 +60,10 @@ in a prefix of its own, `~/.local/share/victory/proton`, made on first use.
 Key presses can be scripted for unattended runs (`VICTORY_KEYS`, see
 docs/linux-proton.md).
 
+On Bazzite with an NVIDIA card, a guide in French by sebastiennogales-wq goes
+through these steps with a distrobox for the build:
+[docs/guide-bazzite-nvidia.fr.md](docs/guide-bazzite-nvidia.fr.md).
+
 ## Hardware and frame rates
 
 All figures are frames per second rendered by the title, in Series S mode,
